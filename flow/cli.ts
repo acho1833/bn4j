@@ -163,9 +163,16 @@ try {
           git("remote", "get-url", "origin") ===
           "https://github.com/acho1833/bn4j.git",
         skills: () =>
-          ["pm", "dev", "qa", "debug", "expert"].every((s) =>
-            existsSync(`.agents/skills/bn4j-${s}/SKILL.md`),
-          ),
+          [
+            "pm",
+            "dev",
+            "qa",
+            "debug",
+            "expert",
+            "caveman",
+            "caveman-review",
+            "verify-and-stop",
+          ].every((s) => existsSync(`.agents/skills/bn4j-${s}/SKILL.md`)),
         tools: () => existsSync("node_modules/vitest/package.json"),
         orca: () => {
           preflight(sol, "medium");
