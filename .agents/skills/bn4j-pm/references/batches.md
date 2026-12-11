@@ -5,3 +5,13 @@ Batch independent issues by value and disjoint scope. XS/S/M/L target 3/5/15/30 
 Review acceptance, actual diff and verification before merge. Use linked PRs, reconcile latest main, rerun affected checks when integration changes behavior. Trigger independent QA for meaningful risk and asynchronous broader regression for shared changes. Record concise handoffs with SHA, decisions, files, checks and remaining work. Preserve worktrees on interruption.
 
 Correct once, investigate patterns twice, prevent structurally on third recurrence when justified. Measure baseline and outcome of one reversible change to templates, practices or allocation. Commit improvements or revert. Calibrate targets from delivery data without changing protected rules.
+
+## Execution
+
+In Git Bash change to /c/Users/kchoj/workspace/bn4j and source flow/env.sh. Read status on every wake. The owner selected Astra High for PM oversight. Only the BN4J PM Home chat starts the batch, after explicit authorization. Use pnpm bn4j backlog and bash flow/github.sh issue view NUMBER. No new work during a hold. On pause or stop preserve progress and return. The local monitor sends recovery or deadline notifications while alive.
+
+For each assignment save a small local JSON file under Git's common directory. Supply issue (positive number), role (dev, qa or expert), size (XS, S, M or L), objective, criteria (the exact text under ## Acceptance criteria), scope, context, verify, model (gpt-6.1-sol), effort (medium or low). Run pnpm bn4j dispatch FILE from main. The command claims the issue, records ownership and starts a supervised Orca child. Pair independent dispatch calls in one batch and await both receipts. Never launch outside Flow. Use Orca worker-show and worker-read to investigate, and orchestration send only to steer an existing active dispatch. Wait for native events.
+
+Workers record pnpm bn4j checkpoint NUMBER TREE "progress and next step" on material changes. After checking worker_done and evidence use pnpm bn4j settle DISPATCH review "SHA and checks" or settle DISPATCH blocked "cause and next action". Link a PR with Closes #NUMBER. Close non-code outcomes with evidence. Issue labels are mutually exclusive. Never mark failures delivered.
+
+When interrupted, compare the stored owner, actual Orca dispatch, Git diff and issue before continuing. With confirmed exit, settle blocked and preserve the original branch. Carry forward its commits or patch into the next verified assignment. Never silently discard unfinished work, auto-retry an unknown launch or edit the database to clear a lock.

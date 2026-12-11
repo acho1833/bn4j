@@ -1,0 +1,39 @@
+{
+  "name": "bn4j",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.29.0",
+  "scripts": {
+    "bn4j": "node flow/cli.ts",
+    "check": "biome check .",
+    "typecheck": "tsc --noEmit --incremental",
+    "test": "vitest run",
+    "dev": "next dev --turbopack",
+    "build": "next build --turbopack",
+    "e2e": "playwright test"
+  },
+  "dependencies": {
+    "@tailwindcss/postcss": "^4.3.5",
+    "@tanstack/react-query": "^5.108.7",
+    "@trpc/client": "^11.36.9",
+    "@trpc/server": "^11.36.9",
+    "@trpc/tanstack-react-query": "^11.36.9",
+    "effect": "^4.2.1",
+    "next": "^16.5.1",
+    "postcss": "^8.5.34",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tailwindcss": "^4.3.5",
+    "zustand": "^5.1.0"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.10",
+    "@playwright/test": "^1.66.0",
+    "@types/node": "^24.19.5",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "fast-check": "^4.11.0",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

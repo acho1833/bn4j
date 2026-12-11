@@ -1,4 +1,5 @@
 ---
+
 name: bn4j-expert
 description: Use one specialist perspective for BN4J discovery, design, independent review or measured optimization.
 ---
