@@ -6,11 +6,16 @@ import {
   type ReactNode,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
 import { Button } from "@/components/ui/button";
+import { EvidenceGraphContext } from "../evidence/context";
+import { EvidencePanel } from "../evidence/panel";
+import { loadedEvidence } from "../evidence/state";
 import type { Graph } from "../model";
+import type { ProjectionFilter } from "../model/projection";
 import { type EntitySelection, resolveSelection } from "./selection";
 
 export interface GraphWorkspaceProps {
@@ -29,6 +34,18 @@ export function GraphWorkspace({
   children,
   provenance = "Sample data · no database connection",
 }: GraphWorkspaceProps) {
+  const [filter, setFilter] = useState<ProjectionFilter>({});
+  const projection = useMemo(
+    () => loadedEvidence(graph, provenance, filter, selection ?? undefined),
+    [graph, provenance, filter, selection],
+  );
+  const visibleGraph = useMemo<Graph>(
+    () => ({
+      nodes: projection.nodes,
+      relationships: projection.relationships,
+    }),
+    [projection],
+  );
   const [collapsedKey, setCollapsedKey] = useState<string | null>(null);
   const selectionKey = selection
     ? JSON.stringify([selection.kind, selection.id])
@@ -49,8 +66,8 @@ export function GraphWorkspace({
   }, [revealRequest]);
   const resolved = resolveSelection(graph, selection);
   const entries = [
-    ...graph.nodes.map((entity) => ({ kind: "node" as const, entity })),
-    ...graph.relationships.map((entity) => ({
+    ...visibleGraph.nodes.map((entity) => ({ kind: "node" as const, entity })),
+    ...visibleGraph.relationships.map((entity) => ({
       kind: "relationship" as const,
       entity,
     })),
@@ -218,27 +235,38 @@ export function GraphWorkspace({
           </span>
         </div>
         <div className="graph-content">
-          {children ?? (
-            <div className="canvas-empty">
-              <div className="canvas-symbol" aria-hidden="true">
-                ↗
+          <EvidencePanel
+            graph={graph}
+            projection={projection}
+            filter={filter}
+            onFilterChange={setFilter}
+            selection={selection}
+            onSelectionChange={onSelectionChange}
+          />
+          <EvidenceGraphContext value={visibleGraph}>
+            {children ?? (
+              <div className="canvas-empty">
+                <div className="canvas-symbol" aria-hidden="true">
+                  ↗
+                </div>
+                <span className="eyebrow">ROOM FOR THE BIG PICTURE</span>
+                <h3>Your graph belongs here.</h3>
+                <p>
+                  The renderer is not connected yet. Every entity is available
+                  in the list, ready to inspect with your keyboard.
+                </p>
+                <a href="#entities-heading">
+                  Explore the entity list <span aria-hidden="true">↖</span>
+                </a>
               </div>
-              <span className="eyebrow">ROOM FOR THE BIG PICTURE</span>
-              <h3>Your graph belongs here.</h3>
-              <p>
-                The renderer is not connected yet. Every entity is available in
-                the list, ready to inspect with your keyboard.
-              </p>
-              <a href="#entities-heading">
-                Explore the entity list <span aria-hidden="true">↖</span>
-              </a>
-            </div>
-          )}
+            )}
+          </EvidenceGraphContext>
         </div>
         <div className="canvas-footer">
           <span>
-            {graph.nodes.length} nodes · {graph.relationships.length}{" "}
-            relationships
+            {visibleGraph.nodes.length} / {graph.nodes.length} nodes ·{" "}
+            {visibleGraph.relationships.length} / {graph.relationships.length}{" "}
+            relationship records visible / loaded
           </span>
           <span>{provenance}</span>
         </div>

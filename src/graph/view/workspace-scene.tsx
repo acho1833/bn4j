@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { useEvidenceGraph } from "../evidence/context";
 import {
   fitViewport,
   type Point,
@@ -23,7 +24,7 @@ import {
 
 const limits = { minScale: 0.2, maxScale: 4 };
 export function WorkspaceScene({
-  graph,
+  graph: loadedGraph,
   selection,
   onSelectionChange,
   theme,
@@ -33,7 +34,9 @@ export function WorkspaceScene({
   onSelectionChange: (value: EntitySelection | null) => void;
   theme: string;
 }) {
-  const [positions, setNodes] = useState(() => initialPositions(graph));
+  const evidenceGraph = useEvidenceGraph();
+  const graph = evidenceGraph ?? loadedGraph;
+  const [positions, setNodes] = useState(() => initialPositions(loadedGraph));
   const nodes = useMemo(() => {
     const visibleIds = new Set(graph.nodes.map((node) => node.id));
     return positions.filter((node) => visibleIds.has(node.id));
@@ -59,8 +62,8 @@ export function WorkspaceScene({
       ? nodes.find((node) => node.id === selection.id)
       : undefined;
   useEffect(() => {
-    setNodes((current) => reconcilePositions(graph, current));
-  }, [graph]);
+    setNodes((current) => reconcilePositions(loadedGraph, current));
+  }, [loadedGraph]);
   useEffect(() => {
     const element = canvas.current;
     if (!element) return;
@@ -417,7 +420,7 @@ export function WorkspaceScene({
           variant="link"
           onClick={() =>
             setNodes((current) =>
-              initialPositions(graph).map(
+              initialPositions(loadedGraph).map(
                 (node) =>
                   current.find((old) => old.id === node.id && old.pinned) ??
                   node,
