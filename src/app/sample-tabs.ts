@@ -19,7 +19,10 @@ import {
   sceneScopeKey,
   snapshotPositions,
 } from "../graph/view/scene-state";
-import { sampleState } from "../graph/workspaces/client";
+import {
+  sampleState,
+  syntheticStateValidator,
+} from "../graph/workspaces/client";
 import { createWorkspaceController } from "../graph/workspaces/controller";
 import type { WorkspaceOperations } from "../graph/workspaces/model";
 import { decodeLayout, TabFailure } from "../graph/workspaces/model";
@@ -150,6 +153,10 @@ export function createSampleTabs(
     if (!tab.savedId) return;
     session.sample = tab.state.snapshot as Graph;
     session.view.selection = tab.state.selection;
+    session.filters.sample = {
+      graph: session.sample,
+      value: { ...tab.state.exploreProjection },
+    };
     const scope = {
       investigationId: key,
       sourceId: "sample",
@@ -352,14 +359,18 @@ export function createSampleTabs(
       })();
       return initialization;
     },
-    async save() {
+    async save(options: { includeFilters?: boolean } = {}) {
       try {
         const session = current();
         // Refuse before create, save or layout writes. Never silently drop filters.
         const filter = session.filters.sample?.value;
         if (
           session.view.mode !== "sample" ||
-          (filter && Object.keys(filter).length > 0)
+          (filter &&
+            Object.keys(filter).length > 0 &&
+            !options.includeFilters) ||
+          (session.filters.sample &&
+            session.filters.sample.graph !== session.sample)
         ) {
           failure = "approval";
           touch();
@@ -377,15 +388,12 @@ export function createSampleTabs(
         const key = active;
         const edit = edits;
         const activation = generation;
-        const id = identity(key);
-        const existing = p.getState().tabs.find((tab) => tab.key === id);
-        if (!existing?.restored) {
-          failure = "unavailable";
-          return;
-        }
         const memory = session.scenes.sample?.snapshot;
-        const state = {
+        const state = syntheticStateValidator(sample)({
           ...sampleState(session.sample),
+          ...(options.includeFilters
+            ? { exploreProjection: filter ?? {} }
+            : {}),
           selection: session.view.selection,
           camera: memory
             ? {
@@ -398,7 +406,13 @@ export function createSampleTabs(
             memory?.positions.filter((p) => p.pinned).map((p) => p.id) ?? [],
           positions:
             memory?.positions.map(({ id, x, y }) => ({ id, x, y })) ?? [],
-        };
+        });
+        const id = identity(key);
+        const existing = p.getState().tabs.find((tab) => tab.key === id);
+        if (!existing?.restored) {
+          failure = "unavailable";
+          return;
+        }
         await p.activate(id);
         if (active !== key || edits !== edit || generation !== activation) {
           failure = "busy";

@@ -24,6 +24,15 @@ const limit = Schema.Int.check(
 const stateSchema = Schema.Struct({
   version: Schema.Literal(1),
   sourceMode: Schema.Literals(["synthetic", "user-snapshot", "empty"]),
+  exploreProjection: Schema.optional(
+    Schema.Struct({
+      sourceId: Schema.optional(id),
+      direction: Schema.optional(
+        Schema.Literals(["incoming", "outgoing", "both"]),
+      ),
+      relationshipType: Schema.optional(text(256)),
+    }),
+  ),
   filters: Schema.Struct({
     nodeLabels: Schema.Array(text(256)),
     relationshipTypes: Schema.Array(text(256)),
@@ -131,6 +140,20 @@ export function decodeState(input: unknown): WorkspaceState {
   const graph = state.snapshot;
   const nodes = new Set(graph?.nodes.map((n) => decode(id, n.id)));
   const edges = new Set(graph?.relationships.map((r) => decode(id, r.id)));
+  const projection = state.exploreProjection;
+  if (
+    projection &&
+    (state.sourceMode !== "synthetic" ||
+      !graph ||
+      state.lastSuccessfulRead !== null ||
+      Object.values(state.filters).some((values) => values.length > 0) ||
+      (projection.sourceId !== undefined && !nodes.has(projection.sourceId)) ||
+      (projection.relationshipType !== undefined &&
+        !graph.relationships.some(
+          (r) => r.type === projection.relationshipType,
+        )))
+  )
+    throw new TabFailure({ kind: "validation" });
   const unique = (values: readonly string[]) =>
     new Set(values).size === values.length;
   if (

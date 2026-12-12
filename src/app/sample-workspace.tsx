@@ -64,13 +64,13 @@ export function SampleWorkspace({ sample }: { sample: Graph }) {
         Session drafts only · closing a tab keeps its investigation until reload
         unless explicitly saved. Camera, pins and placements stay with each
         investigation; local filters stay with each investigation and source
-        until an unrelated graph replacement. Filters are session-only: clear
-        local filters before saving. Save sample stores the named built-in
-        synthetic graph, camera, pins, placements and selection in unencrypted
-        local workspace storage. Drafts and favorites are never included. Live
-        data cannot be saved here. Only the last active saved sample restores;
-        no live query runs on open. Saved time is unknown after reload; restored
-        samples are marked stale.
+        until an unrelated graph replacement. Filters are session-only by
+        default: use Save sample including filters to explicitly include them.
+        Save sample stores the named built-in synthetic graph, camera, pins,
+        placements and selection in unencrypted local workspace storage. Drafts
+        and favorites are never included. Live data cannot be saved here. Only
+        the last active saved sample restores; no live query runs on open. Saved
+        time is unknown after reload; restored samples are marked stale.
       </p>
       <Button
         onClick={() => {
@@ -80,6 +80,16 @@ export function SampleWorkspace({ sample }: { sample: Graph }) {
         }}
       >
         Save sample
+      </Button>
+      <Button
+        disabled={tabs.current().view.mode !== "sample"}
+        onClick={() => {
+          const pending = tabs.save({ includeFilters: true });
+          refresh();
+          void pending.finally(refresh);
+        }}
+      >
+        Save sample including filters
       </Button>
       <Button
         onClick={() => {
@@ -93,8 +103,9 @@ export function SampleWorkspace({ sample }: { sample: Graph }) {
       {tabState.failure === "approval" && (
         <p role="status">
           Workspace action refused. Only the approved sample with default local
-          filters can be saved. Clear local filters explicitly to save; existing
-          records and drafts are preserved.
+          filters can be saved by default. Explicitly include supported sample
+          filters or clear local filters to save; existing records and drafts
+          are preserved.
         </p>
       )}
       <section

@@ -3,6 +3,7 @@ import type { ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
 import type { Graph } from "../graph/model";
+import { projectLoadedGraph } from "../graph/model/projection";
 import { sampleState, syntheticOperations } from "../graph/workspaces/client";
 import type {
   Layout,
@@ -138,6 +139,7 @@ function fixture(initial: Workspace[] = []) {
       };
       data = layout;
     } else throw new Error("Unexpected read procedure");
+    if (data instanceof Response) return data;
     return new Response(JSON.stringify({ result: { data } }), {
       headers: { "content-type": "application/json" },
     });
@@ -277,6 +279,224 @@ it("refuses local filters before any write and permits explicit clear then defau
   await reloaded.initialize();
   expect(reloaded.filter(reloaded.current().key, "sample").filter).toEqual({});
 });
+
+it("explicitly saves independent projections and hidden selection across named tabs and reload", async () => {
+  const f = fixture();
+  const tabs = await f.tabs();
+  await tabs.initialize();
+  const a = tabs.current().key;
+  const first = {
+    sourceId: "Ada",
+    direction: "incoming" as const,
+    relationshipType: "KNOWS",
+  };
+  const second = { sourceId: "Grace", direction: "outgoing" as const };
+  tabs.controller.edit(a, { name: "Incoming Ada" });
+  tabs.filter(a, "sample").onFilterChange(first);
+  tabs.updateView(a, {
+    ...tabs.current().view,
+    selection: { kind: "node", id: "Grace" },
+  });
+  await tabs.save();
+  expect(f.writes()).toEqual([]);
+  await tabs.save({ includeFilters: true });
+  expect(tabs.summary().failure).toBeNull();
+  const b = tabs.controller.create();
+  tabs.controller.edit(b, { name: "Outgoing Grace" });
+  tabs.filter(b, "sample").onFilterChange(second);
+  await tabs.save({ includeFilters: true });
+  expect(tabs.summary().failure).toBeNull();
+  await tabs.controller.activate(a);
+  expect(tabs.filter(a, "sample").filter).toEqual(first);
+  await tabs.save({ includeFilters: true });
+  const before = f.calls.length;
+  const reload = await f.tabs();
+  await reload.initialize();
+  expect(f.calls.slice(before).map((c) => c.path)).toEqual([
+    "workspaces.list",
+    "workspaces.load",
+  ]);
+  expect(reload.current().name).toBe("Incoming Ada");
+  const filter = reload.filter(reload.current().key, "sample").filter;
+  expect(filter).toEqual(first);
+  expect(
+    projectLoadedGraph(
+      { graph: reload.current().sample, scope: null },
+      filter,
+      reload.current().view.selection ?? undefined,
+    ).selection.state,
+  ).toBe("filtered-out");
+  harness.tabs = reload;
+  try {
+    const html = renderToStaticMarkup(<SampleWorkspace sample={graph} />);
+    expect(html).toContain("is hidden by local");
+    expect(html).not.toContain('data-entity-id="Grace"');
+    expect(html).toContain('data-entity-id="Ada"');
+  } finally {
+    harness.tabs = null;
+  }
+  const writes = f.writes().length;
+  const other = reload
+    .summary()
+    .closed.find((tab) => tab.name === "Outgoing Grace");
+  expect(other).toBeDefined();
+  if (!other) throw new Error("Missing saved second tab");
+  await reload.controller.activate(other.key);
+  expect(reload.filter(reload.current().key, "sample").filter).toEqual(second);
+  expect(reload.current().name).toBe("Outgoing Grace");
+  expect(f.writes()).toHaveLength(writes);
+  expect(
+    [...f.rows.values()].every(
+      (row) => row.state.snapshot?.nodes.length === graph.nodes.length,
+    ),
+  ).toBe(true);
+  harness.tabs = reload;
+  try {
+    const html = renderToStaticMarkup(<SampleWorkspace sample={graph} />);
+    expect(html).toContain("Save sample including filters");
+    expect(html).toContain("Filters are session-only by");
+  } finally {
+    harness.tabs = null;
+  }
+});
+
+it("retains explicit projection edits and saved records after a real proxy conflict", async () => {
+  const f = fixture();
+  const tabs = await f.tabs();
+  await tabs.initialize();
+  const key = tabs.current().key;
+  tabs
+    .filter(key, "sample")
+    .onFilterChange({ sourceId: "Ada", direction: "incoming" });
+  await tabs.save({ includeFilters: true });
+  const before = structuredClone([...f.rows]);
+  const writes = f.writes().length;
+  tabs
+    .filter(key, "sample")
+    .onFilterChange({ sourceId: "Grace", direction: "outgoing" });
+  f.overrides.set(
+    "workspaces.save",
+    () =>
+      new Response(
+        JSON.stringify({
+          error: {
+            message: "Workspace conflict",
+            code: -32009,
+            data: {
+              code: "CONFLICT",
+              httpStatus: 409,
+              path: "workspaces.save",
+            },
+          },
+        }),
+        { status: 409, headers: { "content-type": "application/json" } },
+      ),
+  );
+  await tabs.save({ includeFilters: true });
+  expect(tabs.summary().failure).toBe("conflict");
+  expect(tabs.summary().tabs.find((tab) => tab.key === key)?.dirty).toBe(true);
+  expect(tabs.filter(key, "sample").filter).toEqual({
+    sourceId: "Grace",
+    direction: "outgoing",
+  });
+  expect([...f.rows]).toEqual(before);
+  expect(f.writes()).toHaveLength(writes + 1);
+  expect(f.writes().at(-1)?.path).toBe("workspaces.save");
+});
+
+it.each([
+  "unknown-source",
+  "unknown-type",
+  "malformed",
+  "legacy",
+  "mixed",
+  "live",
+  "stale",
+])("refuses %s persisted projections without writes", async (kind) => {
+  const row: Workspace = {
+    ...stored("projected", 3),
+    state: {
+      ...sampleState(graph),
+      exploreProjection: { sourceId: "Ada", direction: "incoming" },
+    },
+  };
+  const f = fixture([row]);
+  const value = { ...structuredClone(row) };
+  if (kind === "unknown-source")
+    value.state = {
+      ...value.state,
+      exploreProjection: { sourceId: "missing" },
+    };
+  if (kind === "unknown-type")
+    value.state = {
+      ...value.state,
+      exploreProjection: { relationshipType: "missing" },
+    };
+  if (kind === "malformed")
+    value.state = {
+      ...value.state,
+      exploreProjection: { sourceId: "x".repeat(1025) },
+    };
+  if (kind === "legacy")
+    value.state = {
+      ...value.state,
+      filters: { ...value.state.filters, hiddenNodeIds: ["Ada"] },
+    };
+  if (kind === "mixed")
+    value.state = {
+      ...value.state,
+      snapshot: {
+        ...graph,
+        nodes: [...graph.nodes, { id: "foreign", labels: [], properties: {} }],
+      },
+    };
+  if (kind === "live")
+    value.state = { ...value.state, sourceMode: "user-snapshot" };
+  if (kind === "stale") value.revision = 2;
+  f.overrides.set("workspaces.load", () => value);
+  const before = structuredClone([...f.rows]);
+  const tabs = await f.tabs();
+  await tabs.initialize();
+  await tabs.save({ includeFilters: true });
+  expect(f.writes()).toEqual([]);
+  expect([...f.rows]).toEqual(before);
+  expect(tabs.summary().failure).not.toBeNull();
+});
+
+it.each(["source", "type", "malformed", "stale", "mixed", "live"])(
+  "refuses explicit %s filter saves before writes",
+  async (kind) => {
+    const f = fixture();
+    const tabs = await f.tabs();
+    await tabs.initialize();
+    const session = tabs.current();
+    tabs
+      .filter(session.key, "sample")
+      .onFilterChange(
+        kind === "source"
+          ? { sourceId: "missing" }
+          : kind === "type"
+            ? { relationshipType: "missing" }
+            : kind === "malformed"
+              ? { sourceId: "x".repeat(1025) }
+              : { sourceId: "Ada" },
+      );
+    if (kind === "stale") session.sample = structuredClone(graph);
+    if (kind === "mixed") {
+      session.sample = {
+        ...graph,
+        nodes: [...graph.nodes, { id: "foreign", labels: [], properties: {} }],
+      };
+      tabs.filter(session.key, "sample").onFilterChange({ sourceId: "Ada" });
+    }
+    if (kind === "live")
+      tabs.updateView(session.key, { ...session.view, mode: "live" });
+    await tabs.save({ includeFilters: true });
+    expect(f.writes()).toEqual([]);
+    expect(f.rows.size).toBe(0);
+    expect(tabs.summary().failure).not.toBeNull();
+  },
+);
 
 it("keeps edits entered during metadata or active snapshot loading", async () => {
   for (const path of ["workspaces.list", "workspaces.load"]) {

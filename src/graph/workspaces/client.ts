@@ -39,11 +39,10 @@ export function sampleState(graph: Graph): WorkspaceState {
 /** This partial consumer supports only the approved built-in fixture and view.
  * Unsupported records remain untouched, including their layout membership.
  */
-export function syntheticOperations(client: WorkspaceClient, sample: Graph) {
+export function syntheticStateValidator(sample: Graph) {
   // Compare both sides after the same strict decoding. Schema field order may
   // differ from the built-in graph's object construction order.
   const approved = JSON.stringify(sampleState(sample).snapshot);
-  const known = new Set<string>();
   function supported(input: unknown) {
     const state = decodeState(input);
     if (
@@ -61,6 +60,12 @@ export function syntheticOperations(client: WorkspaceClient, sample: Graph) {
       throw new TabFailure({ kind: "approval" });
     return state;
   }
+  return supported;
+}
+
+export function syntheticOperations(client: WorkspaceClient, sample: Graph) {
+  const supported = syntheticStateValidator(sample);
+  const known = new Set<string>();
   async function invoke<T>(work: () => Promise<T>): Promise<T> {
     try {
       return await work();
