@@ -43,9 +43,9 @@ export function SampleWorkspace({ sample }: { sample: Graph }) {
       />
       <p className="workspace-session-notice">
         Session drafts only · closing a tab keeps its investigation until
-        reload. Camera, pins and placements stay with each investigation;
-        inspector filters reset when switching. Saving and offline restore are
-        not available yet.
+        reload. Camera, pins and placements stay with each investigation; local
+        filters stay with each investigation and source until an unrelated graph
+        replacement. Saving and offline restore are not available yet.
       </p>
       <section
         id="active-investigation"
@@ -121,6 +121,7 @@ function ActiveInvestigation({
   const graph = mode === "sample" ? sample : state.graph;
   const { sceneState } = tabs.scene(session.key, mode);
   const draft = tabs.draft(session.key, mode);
+  const localFilters = tabs.filter(session.key, mode);
   const scope: NeighborhoodScope | null =
     selection?.kind === "node"
       ? {
@@ -538,6 +539,11 @@ function ActiveInvestigation({
       <GraphWorkspace
         theme={theme}
         graph={graph}
+        filter={localFilters.filter}
+        onFilterChange={(next) => {
+          localFilters.onFilterChange(next);
+          onRefresh();
+        }}
         selection={selection}
         onSelectionChange={chooseSelection}
         provenance={

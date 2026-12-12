@@ -43,6 +43,48 @@ function fixture() {
   return { tabs, initial, neighborhood };
 }
 
+it("isolates local filters by source, preserves expansion and rejects replaced or stale emissions", async () => {
+  const { tabs, initial, neighborhood } = fixture();
+  const a = tabs.current();
+  const offline = tabs.filter(a.key, "sample");
+  const sampleFilter = { sourceId: "ada", direction: "incoming" as const };
+  offline.onFilterChange(sampleFilter);
+  // A callback expires after a newer edit, even before a tab/source exit.
+  offline.onFilterChange({ relationshipType: "stale" });
+  expect(tabs.filter(a.key, "sample").filter).toEqual(sampleFilter);
+  initial.mockResolvedValue({ ...page("ada"), graph: sample });
+  await tabs.run(a.key, { operation: "initial", limit: 25 });
+  const live = tabs.filter(a.key, "live");
+  expect(live.filter).toEqual({});
+  const liveFilter = { relationshipType: "KNOWS" };
+  live.onFilterChange(liveFilter);
+  const beforeExpansion = tabs.filter(a.key, "live");
+  neighborhood.mockResolvedValueOnce(page("new"));
+  await tabs.run(a.key, {
+    operation: "neighborhood",
+    scope: { nodeId: "ada", direction: "both", relationshipType: null },
+    limit: 25,
+  });
+  beforeExpansion.onFilterChange({ relationshipType: "stale expansion" });
+  expect(tabs.filter(a.key, "live").filter).toEqual(liveFilter);
+  tabs.showSample(a.key);
+  expect(tabs.filter(a.key, "sample").filter).toEqual(sampleFilter);
+  beforeExpansion.onFilterChange({});
+  await tabs.run(a.key, { operation: "initial", limit: 25 });
+  expect(tabs.filter(a.key, "live").filter).toEqual({});
+  const replacement = tabs.filter(a.key, "live");
+  replacement.onFilterChange(liveFilter);
+  const old = tabs.filter(a.key, "live");
+  await tabs.run(a.key, { operation: "initial", limit: 25 });
+  old.onFilterChange({ relationshipType: "stale replacement" });
+  expect(tabs.filter(a.key, "live").filter).toEqual({});
+  tabs.showSample(a.key);
+  const oldSample = tabs.filter(a.key, "sample");
+  a.sample = { ...sample, nodes: [...sample.nodes] };
+  oldSample.onFilterChange({ relationshipType: "foreign" });
+  expect(tabs.filter(a.key, "sample").filter).toEqual({});
+});
+
 it("retains isolated inert drafts and named favorites across two tabs, sources and reopen", async () => {
   const { tabs, initial, neighborhood } = fixture();
   const a = tabs.current();

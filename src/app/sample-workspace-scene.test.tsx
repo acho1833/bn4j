@@ -76,7 +76,9 @@ it("wires full canonical graph and retained scene state through real Explore A/B
     expect(returned.html).toContain(
       "Camera, pins and placements stay with each investigation",
     );
-    expect(returned.html).toContain("inspector filters reset");
+    expect(returned.html).toContain(
+      "local filters stay with each investigation and source",
+    );
     expect(initial).not.toHaveBeenCalled();
     expect(neighborhood).not.toHaveBeenCalled();
   } finally {
