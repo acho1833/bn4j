@@ -155,6 +155,11 @@ describe("bounded disposable reader", () => {
       graph: { nodes: [], relationships: [] },
       recordCount: 0,
       hasMore: false,
+      execution: {
+        template: GRAPH_PAGE_QUERY,
+        parameters: { fetchLimit: limit + 1 },
+      },
+      paging: { limit, hasMore: false, nextCursor: null },
     });
   });
   it.each([

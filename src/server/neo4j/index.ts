@@ -1,17 +1,23 @@
 import process from "node:process";
 import { Data, Effect, Schema } from "effect";
 import neo4j, { type Driver, type Node, type Relationship } from "neo4j-driver";
+import type {
+  Graph,
+  GraphNode,
+  GraphRelationship,
+  PropertyValue,
+} from "../../graph/model";
+import {
+  cursorAfter,
+  decodeInput,
+  NEIGHBORHOOD_QUERIES,
+  nextCursor,
+  ReadRequest,
+} from "./requests";
+
+export { MAX_LIMIT } from "./requests";
 
 export const DISPOSABLE_ENDPOINT = "bolt://127.0.0.1:17687";
-export const MAX_LIMIT = 500;
-const Request = Schema.Struct({
-  operation: Schema.Literal("graphPage"),
-  limit: Schema.Number.check(
-    Schema.makeFilter<number>(
-      (n) => Number.isInteger(n) && n >= 1 && n <= MAX_LIMIT,
-    ),
-  ),
-});
 const Config = Schema.Struct({
   NEO4J_URI: Schema.Literal(DISPOSABLE_ENDPOINT),
   NEO4J_USERNAME: Schema.String.check(
@@ -33,32 +39,20 @@ export class ReadFailure extends Data.TaggedError("ReadFailure")<{
     | "decode";
 }> {}
 
-export type Value =
-  | null
-  | boolean
-  | number
-  | string
-  | readonly Value[]
-  | { readonly [key: string]: Value };
-export interface GraphNode {
-  readonly id: string;
-  readonly labels: readonly string[];
-  readonly properties: Readonly<Record<string, Value>>;
-}
-export interface GraphRelationship {
-  readonly id: string;
-  readonly type: string;
-  readonly source: string;
-  readonly target: string;
-  readonly properties: Readonly<Record<string, Value>>;
-}
+export type Value = PropertyValue;
 export interface GraphPage {
-  readonly graph: {
-    readonly nodes: readonly GraphNode[];
-    readonly relationships: readonly GraphRelationship[];
-  };
+  readonly graph: Graph;
   readonly recordCount: number;
   readonly hasMore: boolean;
+  readonly execution: {
+    readonly template: string;
+    readonly parameters: Readonly<Record<string, string | number | null>>;
+  };
+  readonly paging: {
+    readonly limit: number;
+    readonly hasMore: boolean;
+    readonly nextCursor: string | null;
+  };
 }
 
 // A single row contains one node and at most one outgoing relationship plus its endpoint.
@@ -69,7 +63,12 @@ export const GRAPH_PAGE_QUERY =
 export interface ReadSession {
   run(
     query: string,
-    parameters: { fetchLimit: ReturnType<typeof neo4j.int> },
+    parameters: {
+      fetchLimit: ReturnType<typeof neo4j.int>;
+      nodeId?: string;
+      relationshipType?: string | null;
+      after?: string | null;
+    },
     config: { timeout: number },
   ): PromiseLike<{ records: readonly { get(key: string): unknown }[] }>;
   close(): Promise<void>;
@@ -165,9 +164,12 @@ export function createReader(
           : effectSignal;
         if (typeof window !== "undefined")
           throw new ReadFailure({ kind: "configuration" });
-        let request: typeof Request.Type;
+        let request: typeof ReadRequest.Type;
+        let after: string | null = null;
         try {
-          request = Schema.decodeUnknownSync(Request)(input);
+          request = decodeInput(ReadRequest, input);
+          if (request.operation === "neighborhood")
+            after = cursorAfter(request);
         } catch {
           throw new ReadFailure({ kind: "validation" });
         }
@@ -178,6 +180,22 @@ export function createReader(
           throw new ReadFailure({ kind: "configuration" });
         }
         if (activeSignal.aborted) throw new ReadFailure({ kind: "cancelled" });
+        const query =
+          request.operation === "neighborhood"
+            ? NEIGHBORHOOD_QUERIES[request.direction]
+            : GRAPH_PAGE_QUERY;
+        const parameters: {
+          fetchLimit: number;
+          [key: string]: string | number | null;
+        } =
+          request.operation === "neighborhood"
+            ? {
+                nodeId: request.nodeId,
+                relationshipType: request.relationshipType,
+                after,
+                fetchLimit: request.limit + 1,
+              }
+            : { fetchLimit: request.limit + 1 };
         let driver: ReadDriver | undefined;
         let session: ReadSession | undefined;
         let removeAbort = () => {};
@@ -207,8 +225,8 @@ export function createReader(
           });
           const result = await Promise.race([
             session.run(
-              GRAPH_PAGE_QUERY,
-              { fetchLimit: neo4j.int(request.limit + 1) },
+              query,
+              { ...parameters, fetchLimit: neo4j.int(request.limit + 1) },
               { timeout: 4_000 },
             ),
             interrupted,
@@ -232,6 +250,19 @@ export function createReader(
             },
             recordCount: Math.min(result.records.length, request.limit),
             hasMore: result.records.length > request.limit,
+            execution: { template: query, parameters },
+            paging: {
+              limit: request.limit,
+              hasMore: result.records.length > request.limit,
+              nextCursor:
+                request.operation === "neighborhood" &&
+                result.records.length > request.limit
+                  ? nextCursor(
+                      request,
+                      [...relationships.keys()].at(-1) as string,
+                    )
+                  : null,
+            },
           };
         } catch (error) {
           primaryError = classify(error);
