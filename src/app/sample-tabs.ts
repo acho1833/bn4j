@@ -12,13 +12,19 @@ import {
   type WorkspaceRequest,
 } from "../graph/query/workspace";
 import {
+  restoreScene,
   type SceneScope,
   type SceneSnapshot,
   type SceneStateBinding,
   sceneScopeKey,
+  snapshotPositions,
 } from "../graph/view/scene-state";
-import { TabFailure } from "../graph/workspaces/model";
+import { sampleState } from "../graph/workspaces/client";
+import { createWorkspaceController } from "../graph/workspaces/controller";
+import type { WorkspaceOperations } from "../graph/workspaces/model";
+import { decodeLayout, TabFailure } from "../graph/workspaces/model";
 import type { TabStripState } from "../graph/workspaces/tab-strip-state";
+import { readTabStripState } from "../graph/workspaces/tab-strip-state";
 
 export interface InvestigationView {
   mode: "sample" | "live";
@@ -44,7 +50,11 @@ interface InvestigationFilterMemory {
  * One mounted consumer owns the active graph. Closed investigations remain here.
  * Scene state and local filters use controlled bindings; other inspector state stays local.
  */
-export function createSampleTabs(sample: Graph, client: ReadClient) {
+export function createSampleTabs(
+  sample: Graph,
+  client: ReadClient,
+  operations?: () => WorkspaceOperations,
+) {
   const history = createSessionHistory();
   // This client has one server-configured connection/database for its lifetime.
   // Identities never contain configuration, database names or credentials.
@@ -61,6 +71,117 @@ export function createSampleTabs(sample: Graph, client: ReadClient) {
   let sceneSerial = 0;
   let active = "";
   let open: string[] = [];
+  let edits = 0;
+  let persistence: ReturnType<typeof createWorkspaceController> | undefined;
+  let initialized = false;
+  let initialization: Promise<void> | undefined;
+  let catalogLoaded = false;
+  let failure: TabFailure["kind"] | null = null;
+  const identities = new Map<string, string>();
+  const hydrated = new Set<string>();
+  function touch(key = active) {
+    edits++;
+    const id = identities.get(key);
+    if (id && persistence?.getState().tabs.some((tab) => tab.key === id))
+      persistence.edit(id, {
+        name: current(key).name,
+        source: current(key).view.mode === "live" ? "live" : "sample",
+      });
+  }
+  function attach() {
+    if (persistence) return persistence;
+    if (!operations) throw new TabFailure({ kind: "unavailable" });
+    const port = operations();
+    persistence = createWorkspaceController(
+      {
+        ...port,
+        async list() {
+          const layout = decodeLayout(await port.list());
+          catalogLoaded = true;
+          return layout;
+        },
+      },
+      sampleState(sample),
+    );
+    let first = true;
+    for (const session of sessions.values()) {
+      const id = first ? persistence.getState().active : persistence.create();
+      first = false;
+      identities.set(session.key, id);
+      if (edits || session.name !== "Explore")
+        persistence.edit(id, { name: session.name });
+    }
+    for (const [key, id] of identities)
+      if (!open.includes(key)) persistence.close(id);
+    const id = identities.get(active);
+    if (id) void persistence.activate(id);
+    return persistence;
+  }
+  function identity(key: string) {
+    const p = attach();
+    let id = identities.get(key);
+    if (!id || !p.getState().tabs.some((tab) => tab.key === id)) {
+      id = p.create();
+      identities.set(key, id);
+      p.edit(id, { name: current(key).name });
+    }
+    return id;
+  }
+  function adopt() {
+    if (!persistence) return;
+    const state = persistence.getState();
+    const tab = state.tabs.find((tab) => tab.key === state.active);
+    if (!tab) return;
+    let key = [...identities].find(([, id]) => id === tab.key)?.[0];
+    if (!key) {
+      open = open.filter((key) =>
+        state.tabs.some((tab) => tab.key === identities.get(key)),
+      );
+      key = create(false);
+      identities.set(key, tab.key);
+    }
+    active = key;
+    if (!open.includes(key)) open.push(key);
+    current(key).name = tab.name;
+    if (!tab.restored || tab.status !== "ready" || hydrated.has(key)) return;
+    hydrated.add(key);
+    const session = current(key);
+    session.name = tab.name;
+    if (!tab.savedId) return;
+    session.sample = tab.state.snapshot as Graph;
+    session.view.selection = tab.state.selection;
+    const scope = {
+      investigationId: key,
+      sourceId: "sample",
+      graphId: `graph:${++sceneSerial}`,
+    };
+    session.scenes.sample = {
+      graph: session.sample,
+      scope,
+      snapshot: {
+        scope,
+        camera: {
+          x: tab.state.camera.x,
+          y: tab.state.camera.y,
+          scale: tab.state.camera.zoom,
+        },
+        positions: snapshotPositions(
+          restoreScene(session.sample, scope, {
+            scope,
+            camera: {
+              x: tab.state.camera.x,
+              y: tab.state.camera.y,
+              scale: tab.state.camera.zoom,
+            },
+            positions: tab.state.positions.map((position) => ({
+              ...position,
+              pinned: tab.state.pins.includes(position.id),
+            })),
+          }).positions,
+        ),
+      },
+    };
+  }
   const sessions = new Map<
     string,
     {
@@ -89,7 +210,7 @@ export function createSampleTabs(sample: Graph, client: ReadClient) {
     generation++;
     if (active) current().live.cancel();
   }
-  function create() {
+  function create(register = true) {
     leave();
     const key = `explore:${++serial}`;
     const tab = Symbol();
@@ -128,17 +249,39 @@ export function createSampleTabs(sample: Graph, client: ReadClient) {
     });
     open = [...open, key];
     active = key;
+    if (persistence && register) {
+      const state = persistence.getState();
+      const spare = state.tabs.find(
+        (tab) => !tab.savedId && ![...identities.values()].includes(tab.key),
+      );
+      identities.set(key, spare?.key ?? persistence.create());
+    }
     return key;
   }
   create();
   const controller = {
-    create,
+    create: () => create(),
     async activate(key: string) {
+      if (key.startsWith("saved:")) {
+        const p = attach();
+        leave();
+        const token = generation;
+        const edit = edits;
+        await p.activate(key.slice(6));
+        if (token === generation && edit === edits) adopt();
+        return;
+      }
       current(key);
       if (key === active) return;
       leave();
       active = key;
       if (!open.includes(key)) open = [...open, key];
+      if (persistence) {
+        const token = generation;
+        const edit = edits;
+        await persistence.activate(identity(key));
+        if (token === generation && edit === edits) adopt();
+      }
     },
     edit(key: string, change: { name?: string }) {
       const session = current(key);
@@ -146,11 +289,14 @@ export function createSampleTabs(sample: Graph, client: ReadClient) {
         if (!change.name.trim() || change.name.length > 200)
           throw new TabFailure({ kind: "validation" });
         session.name = change.name;
+        touch(key);
       }
     },
     close(key: string) {
       current(key);
       open = open.filter((id) => id !== key);
+      edits++;
+      if (persistence) persistence.close(identity(key));
       if (key === active) {
         leave();
         active = open.at(-1) ?? "";
@@ -165,6 +311,8 @@ export function createSampleTabs(sample: Graph, client: ReadClient) {
       )
         throw new TabFailure({ kind: "validation" });
       open = [...keys];
+      edits++;
+      if (persistence) persistence.reorder(keys.map(identity));
     },
     async restoreActive() {
       /* All session investigations are already in memory. */
@@ -172,6 +320,108 @@ export function createSampleTabs(sample: Graph, client: ReadClient) {
   };
   return {
     controller,
+    touch,
+    updateView(key: string, view: InvestigationView) {
+      const session = current(key);
+      if (JSON.stringify(session.view) === JSON.stringify(view)) return;
+      session.view = view;
+      touch(key);
+    },
+    async initialize() {
+      if (initialization) return initialization;
+      initialization = (async () => {
+        try {
+          const p = attach();
+          const token = generation;
+          const edit = edits;
+          await p.initialize();
+          initialized = catalogLoaded;
+          if (token === generation && edit === edits) adopt();
+          else {
+            // A late initialization can have a different controller active tab.
+            // Keep its metadata, but align open views with intervening local work.
+            const ids = open.map(identity);
+            for (const id of p.getState().open)
+              if (!ids.includes(id)) p.close(id);
+            p.reorder(ids);
+            await p.activate(identity(active));
+          }
+        } catch {
+          failure = "unavailable";
+        }
+      })();
+      return initialization;
+    },
+    async save() {
+      try {
+        const session = current();
+        // Refuse before create, save or layout writes. Never silently drop filters.
+        const filter = session.filters.sample?.value;
+        if (
+          session.view.mode !== "sample" ||
+          (filter && Object.keys(filter).length > 0)
+        ) {
+          failure = "approval";
+          touch();
+          return;
+        }
+        if (!initialized) {
+          failure = "unavailable";
+          return;
+        }
+        const p = attach();
+        if (p.getState().busy) {
+          failure = "busy";
+          return;
+        }
+        const key = active;
+        const edit = edits;
+        const activation = generation;
+        const id = identity(key);
+        const existing = p.getState().tabs.find((tab) => tab.key === id);
+        if (!existing?.restored) {
+          failure = "unavailable";
+          return;
+        }
+        const memory = session.scenes.sample?.snapshot;
+        const state = {
+          ...sampleState(session.sample),
+          selection: session.view.selection,
+          camera: memory
+            ? {
+                x: memory.camera.x,
+                y: memory.camera.y,
+                zoom: memory.camera.scale,
+              }
+            : { x: 0, y: 0, zoom: 1 },
+          pins:
+            memory?.positions.filter((p) => p.pinned).map((p) => p.id) ?? [],
+          positions:
+            memory?.positions.map(({ id, x, y }) => ({ id, x, y })) ?? [],
+        };
+        await p.activate(id);
+        if (active !== key || edits !== edit || generation !== activation) {
+          failure = "busy";
+          return;
+        }
+        p.edit(id, { name: session.name, state, source: "sample" });
+        await p.save(id);
+        failure = p.getState().failure;
+        if (
+          !failure &&
+          active === key &&
+          edits === edit &&
+          generation === activation
+        ) {
+          // Include closed and unvisited catalog IDs; persistence never deletes.
+          p.reorder(open.map(identity));
+          await p.persistLayout();
+          failure = p.getState().failure;
+        }
+      } catch (error) {
+        failure = error instanceof TabFailure ? error.kind : "unavailable";
+      }
+    },
     current,
     history,
     /** Local projection only. Old mounts, sources, graphs and edits cannot emit. */
@@ -207,6 +457,7 @@ export function createSampleTabs(sample: Graph, client: ReadClient) {
           )
             return;
           owner.value = { ...next };
+          touch(key);
         },
       };
     },
@@ -229,6 +480,7 @@ export function createSampleTabs(sample: Graph, client: ReadClient) {
           )
             return;
           session.drafts[source] = { context: value.context, text: next.text };
+          touch(key);
         },
       };
     },
@@ -238,6 +490,7 @@ export function createSampleTabs(sample: Graph, client: ReadClient) {
       const session = current(key);
       session.view.mode = "sample";
       session.view.selection = null;
+      touch(key);
     },
     /** Full canonical graph only: evidence projections must not own placement. */
     scene(key: string, source: InvestigationView["mode"]) {
@@ -287,12 +540,77 @@ export function createSampleTabs(sample: Graph, client: ReadClient) {
           )
             return;
           // Scene memoizes placements; camera frames retain references in O(1).
-          owner.snapshot = snapshot;
+          const previous = owner.snapshot;
+          const same =
+            previous &&
+            previous.camera.x === snapshot.camera.x &&
+            previous.camera.y === snapshot.camera.y &&
+            previous.camera.scale === snapshot.camera.scale &&
+            (previous.positions === snapshot.positions ||
+              (previous.positions.length === snapshot.positions.length &&
+                previous.positions.every((p, index) => {
+                  const next = snapshot.positions[index];
+                  return (
+                    p.id === next.id &&
+                    p.x === next.x &&
+                    p.y === next.y &&
+                    p.pinned === next.pinned
+                  );
+                })));
+          if (!same) {
+            owner.snapshot = snapshot;
+            // The renderer emits its initial geometry on mount. That baseline
+            // must not cancel metadata restore or mark a saved view dirty.
+            if (previous) touch(key);
+          }
         },
       };
       return { graph, sceneState };
     },
     summary(): TabStripState {
+      if (persistence) {
+        const state = readTabStripState(persistence);
+        const runtimeKey = (id: string) =>
+          [...identities].find(([, value]) => value === id)?.[0] ??
+          `saved:${id}`;
+        const represented = persistence
+          .getState()
+          .tabs.filter((tab) => [...identities.values()].includes(tab.key))
+          .flatMap((tab) => (tab.savedId ? [tab.savedId] : []));
+        return {
+          ...state,
+          active,
+          open: [...open],
+          failure: failure ?? state.failure,
+          tabs: [...sessions.values()].map((session) => {
+            const tab = state.tabs.find(
+              (tab) => tab.key === identities.get(session.key),
+            );
+            return {
+              dirty: true,
+              status: "ready" as const,
+              savedAt: null,
+              stale: false,
+              ...tab,
+              key: session.key,
+              name: session.name,
+              source: session.view.mode,
+            };
+          }),
+          closed: [
+            ...[...sessions.values()]
+              .filter((session) => !open.includes(session.key))
+              .map(({ key, name }) => ({ key, name })),
+            ...state.closed
+              .filter(
+                (tab) =>
+                  ![...identities.values()].includes(tab.key) &&
+                  !represented.includes(tab.key),
+              )
+              .map((tab) => ({ ...tab, key: runtimeKey(tab.key) })),
+          ],
+        };
+      }
       return {
         active,
         open: [...open],
@@ -345,6 +663,7 @@ export function createSampleTabs(sample: Graph, client: ReadClient) {
           session.view.selection = null;
         }
         session.view.mode = "live";
+        touch(key);
       }
       return true;
     },
