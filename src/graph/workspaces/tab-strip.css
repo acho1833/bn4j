@@ -1,0 +1,123 @@
+.workspace-tabs {
+  color-scheme: dark;
+  background: #191a1d;
+  color: #eeece7;
+  border-bottom: 1px solid #44454a;
+  font:
+    0.8rem / 1.4 system-ui,
+    sans-serif;
+  min-width: 0;
+  padding: 0.5rem;
+}
+.workspace-tabs-row {
+  display: flex;
+  gap: 0.5rem;
+  min-width: 0;
+  align-items: stretch;
+}
+.workspace-tabs-list {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  gap: 0.25rem;
+  padding: 0.25rem;
+  scroll-padding-inline: 0.25rem;
+}
+.workspace-tabs button,
+.workspace-tabs summary {
+  border: 1px solid #505158;
+  border-radius: 0.4rem;
+  background: #24252a;
+  color: inherit;
+  padding: 0.35rem 0.6rem;
+  cursor: pointer;
+}
+.workspace-tabs [role="tab"] {
+  flex: 0 0 auto;
+  max-width: 16rem;
+  text-align: left;
+}
+.workspace-tabs [role="tab"][aria-selected="true"] {
+  background: #383a43;
+  border-color: #b4b8d1;
+}
+.workspace-tab-name,
+.workspace-tab-state {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.workspace-tab-state {
+  font-size: 0.7rem;
+  color: #c3c4ca;
+}
+.workspace-tabs-new {
+  flex: 0 0 auto;
+}
+.workspace-tabs-tools,
+.workspace-tabs-rename {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  margin-top: 0.4rem;
+}
+.workspace-tabs-tools {
+  border: 0;
+  padding: 0;
+  margin-inline: 0;
+  min-width: 0;
+}
+.workspace-tabs details {
+  position: relative;
+}
+.workspace-tabs details ul {
+  max-height: 12rem;
+  overflow: auto;
+  margin: 0.3rem 0;
+  padding: 0.25rem;
+  list-style: none;
+}
+.workspace-tabs details li button {
+  width: 100%;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.workspace-tabs input {
+  color: inherit;
+  background: #24252a;
+  border: 1px solid #777a86;
+  border-radius: 0.3rem;
+  max-width: 100%;
+  padding: 0.35rem;
+}
+.workspace-tabs button:focus-visible,
+.workspace-tabs summary:focus-visible,
+.workspace-tabs input:focus-visible {
+  outline: 3px solid #d8bcff;
+  outline-offset: 2px;
+}
+.workspace-tabs button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.workspace-tabs p {
+  margin: 0.4rem 0 0;
+}
+.workspace-tabs-help {
+  color: #b9bbc5;
+  font-size: 0.7rem;
+}
+@media (max-width: 480px) {
+  .workspace-tabs-row {
+    flex-wrap: wrap;
+  }
+  .workspace-tabs-list {
+    flex-basis: 100%;
+  }
+  .workspace-tabs [role="tab"] {
+    max-width: 12rem;
+  }
+}
