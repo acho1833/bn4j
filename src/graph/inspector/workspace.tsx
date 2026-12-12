@@ -11,6 +11,7 @@ import {
 } from "react";
 import { Button } from "@/components/ui/button";
 import type { Graph } from "../model";
+import { nodeCaption } from "./caption";
 import { type EntitySelection, resolveSelection } from "./selection";
 
 export interface GraphWorkspaceProps {
@@ -57,8 +58,7 @@ export function GraphWorkspace({
   ];
 
   function nodeName(id: string) {
-    const name = graph.nodes.find((node) => node.id === id)?.properties.name;
-    return typeof name === "string" ? name : JSON.stringify(id);
+    return nodeCaption(graph, id);
   }
 
   function close() {
@@ -278,8 +278,14 @@ export function GraphWorkspace({
               <div className="inspector-body">
                 <span className="small-tag">{resolved.kind}</span>
                 <h3 className="inspector-id">
-                  <code>{JSON.stringify(resolved.entity.id)}</code>
+                  {resolved.kind === "node"
+                    ? nodeName(resolved.entity.id)
+                    : `${resolved.entity.type} relationship`}
                 </h3>
+                <details className="exact-identity">
+                  <summary>Exact {resolved.kind} ID</summary>
+                  <code>{JSON.stringify(resolved.entity.id)}</code>
+                </details>
                 {resolved.kind === "node" ? (
                   <>
                     <h4>Labels</h4>
@@ -298,10 +304,17 @@ export function GraphWorkspace({
                     <p className="relationship-type">{resolved.entity.type}</p>
                     <h4>Direction</h4>
                     <p className="direction">
-                      <code>{JSON.stringify(resolved.entity.source)}</code>
+                      {nodeName(resolved.entity.source)}
                       <span> → </span>
-                      <code>{JSON.stringify(resolved.entity.target)}</code>
+                      {nodeName(resolved.entity.target)}
                     </p>
+                    <details className="exact-identity">
+                      <summary>Exact endpoint IDs</summary>
+                      <code>
+                        {JSON.stringify(resolved.entity.source)} →{" "}
+                        {JSON.stringify(resolved.entity.target)}
+                      </code>
+                    </details>
                     <p className="muted">
                       Source → target
                       {resolved.entity.source === resolved.entity.target

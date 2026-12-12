@@ -26,7 +26,9 @@ test("read-only live investigation preserves context through paging and recovery
   await expect(page.getByRole("status").first()).toContainText(
     "Partial result",
   );
-  await page.locator("summary").filter({ hasText: "Cypher" }).click();
+  await page
+    .getByRole("button", { name: "Query details", exact: true })
+    .click();
   await expect(page.locator("pre").first()).toContainText("MATCH (n)");
   await expect(page.locator("pre").last()).toContainText('"fetchLimit": 2');
   await page
@@ -45,7 +47,6 @@ test("read-only live investigation preserves context through paging and recovery
   const positions = JSON.parse(
     (await canvas.getAttribute("data-positions")) ?? "[]",
   ) as { id: string; x: number; y: number; pinned?: boolean }[];
-  await page.locator("summary").filter({ hasText: "Filters" }).click();
   await page
     .getByRole("button", { name: "Expand selected node", exact: true })
     .click();

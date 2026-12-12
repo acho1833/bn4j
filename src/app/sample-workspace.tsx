@@ -1,9 +1,10 @@
 "use client";
 
 import { createTRPCClient, httpLink } from "@trpc/client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { CatalogPanel } from "../graph/catalog/panel";
+import { nodeCaption as sourceName } from "../graph/inspector/caption";
 import type { EntitySelection } from "../graph/inspector/selection";
 import { GraphWorkspace } from "../graph/inspector/workspace";
 import type { Graph } from "../graph/model";
@@ -18,11 +19,11 @@ import { WorkspaceScene } from "../graph/view/workspace-scene";
 import type { AppRouter } from "../server/router";
 import "../graph/view/workspace.css";
 
-function describe(request: WorkspaceRequest | null) {
+function describe(request: WorkspaceRequest | null, graph: Graph) {
   if (!request) return "No live request yet";
   return request.operation === "initial"
     ? `Initial preset · ${request.limit} rows`
-    : `${request.scope.direction} · ${request.scope.relationshipType ?? "all types"} · source ${JSON.stringify(request.scope.nodeId)} · ${request.limit} rows per page`;
+    : `${request.scope.direction} · ${request.scope.relationshipType ?? "all types"} · source ${sourceName(graph, request.scope.nodeId)} · ${request.limit} rows per page`;
 }
 
 export function SampleWorkspace({ sample }: { sample: Graph }) {
@@ -39,6 +40,12 @@ export function SampleWorkspace({ sample }: { sample: Graph }) {
   const [relationshipType, setRelationshipType] = useState("");
   const [limit, setLimit] = useState(25);
   const [loadingVisible, setLoadingVisible] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const detailsTrigger = useRef<HTMLButtonElement>(null);
+  function closeDetails() {
+    setDetailsOpen(false);
+    detailsTrigger.current?.focus();
+  }
   const graph = mode === "sample" ? sample : state.graph;
   const scope: NeighborhoodScope | null =
     selection?.kind === "node"
@@ -236,6 +243,15 @@ export function SampleWorkspace({ sample }: { sample: Graph }) {
         <nav className="workspace-jumps" aria-label="Workspace sections">
           <a href="#entities-heading">Jump to entities</a>
           <a href="#entity-inspector">Jump to details</a>
+          <Button
+            ref={detailsTrigger}
+            variant="outline"
+            aria-expanded={detailsOpen}
+            aria-controls="query-details"
+            onClick={() => setDetailsOpen(!detailsOpen)}
+          >
+            Query details
+          </Button>
         </nav>
         <ReadDiagnostics
           state={state}
@@ -245,157 +261,203 @@ export function SampleWorkspace({ sample }: { sample: Graph }) {
             relationships: graph.relationships.length,
           }}
         />
-        <details className="read-controls">
-          <summary>Filters · selective expansion</summary>
-          <p>
-            Select a node, choose direction and type, then request a bounded
-            page. Selection never fetches. Filters apply to future reads; loaded
-            records remain recoverable.
-          </p>
-          <CatalogPanel
-            graph={graph}
-            source={JSON.stringify([
-              mode,
-              "neo4j",
-              selection?.kind,
-              selection?.id,
-            ])}
-            online={mode === "live"}
-            client={client.catalog}
-            onChooseType={(type) => {
-              setRelationshipType(type);
-              updateScope(scope ? { ...scope, relationshipType: type } : null);
-            }}
-          />
-          <div className="query-actions">
-            <label>
-              Direction{" "}
-              <select
-                value={direction}
-                onChange={(event) => {
-                  const value = event.target
-                    .value as NeighborhoodScope["direction"];
-                  setDirection(value);
-                  updateScope(scope ? { ...scope, direction: value } : null);
+        <p className="query-scope">
+          {scope
+            ? `Selected source: ${sourceName(graph, scope.nodeId)} · ${direction} · ${relationshipType || "all types"}`
+            : "Select a node to inspect its neighborhood scope."}
+          {mode === "live" && (
+            <> · Last accepted: {describe(state.successful, graph)}</>
+          )}
+        </p>
+        <fieldset
+          id="query-details"
+          className="query-details"
+          aria-label="Query details"
+          hidden={!detailsOpen}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              event.preventDefault();
+              closeDetails();
+            }
+          }}
+        >
+          <Button
+            variant="ghost"
+            className="close-query-details"
+            onClick={closeDetails}
+          >
+            Close query details
+          </Button>
+          <details className="read-controls" open>
+            <summary>Filters · selective expansion</summary>
+            <p>
+              Select a node, choose direction and type, then request a bounded
+              page. Selection never fetches. Filters apply to future reads;
+              loaded records remain recoverable.
+            </p>
+            <CatalogPanel
+              graph={graph}
+              source={JSON.stringify([
+                mode,
+                "neo4j",
+                selection?.kind,
+                selection?.id,
+              ])}
+              online={mode === "live"}
+              client={client.catalog}
+              onChooseType={(type) => {
+                setRelationshipType(type);
+                updateScope(
+                  scope ? { ...scope, relationshipType: type } : null,
+                );
+              }}
+            />
+            <div className="query-actions">
+              <label>
+                Direction{" "}
+                <select
+                  value={direction}
+                  onChange={(event) => {
+                    const value = event.target
+                      .value as NeighborhoodScope["direction"];
+                    setDirection(value);
+                    updateScope(scope ? { ...scope, direction: value } : null);
+                  }}
+                >
+                  <option value="both">Both directions</option>
+                  <option value="incoming">Incoming</option>
+                  <option value="outgoing">Outgoing</option>
+                </select>
+              </label>
+              <label>
+                Relationship type{" "}
+                <input
+                  list="relationship-types"
+                  placeholder="All types"
+                  value={relationshipType}
+                  maxLength={256}
+                  onChange={(event) => {
+                    setRelationshipType(event.target.value);
+                    updateScope(
+                      scope
+                        ? {
+                            ...scope,
+                            relationshipType: event.target.value || null,
+                          }
+                        : null,
+                    );
+                  }}
+                />
+              </label>
+              <datalist id="relationship-types">
+                {types.map((type) => (
+                  <option key={type} value={type} />
+                ))}
+              </datalist>
+              <Button
+                variant="outline"
+                disabled={
+                  mode !== "live" ||
+                  !scope ||
+                  busy ||
+                  activePage?.exhausted ||
+                  !Number.isInteger(limit) ||
+                  limit < 1 ||
+                  limit > 500
+                }
+                onClick={() => {
+                  if (scope)
+                    void run({ operation: "neighborhood", scope, limit });
                 }}
               >
-                <option value="both">Both directions</option>
-                <option value="incoming">Incoming</option>
-                <option value="outgoing">Outgoing</option>
-              </select>
-            </label>
-            <label>
-              Relationship type{" "}
-              <input
-                list="relationship-types"
-                placeholder="All types"
-                value={relationshipType}
-                maxLength={256}
-                onChange={(event) => {
-                  setRelationshipType(event.target.value);
-                  updateScope(
-                    scope
-                      ? {
-                          ...scope,
-                          relationshipType: event.target.value || null,
-                        }
-                      : null,
-                  );
-                }}
-              />
-            </label>
-            <datalist id="relationship-types">
-              {types.map((type) => (
-                <option key={type} value={type} />
-              ))}
-            </datalist>
-            <Button
-              variant="outline"
-              disabled={
-                mode !== "live" ||
-                !scope ||
-                busy ||
-                activePage?.exhausted ||
-                !Number.isInteger(limit) ||
-                limit < 1 ||
-                limit > 500
-              }
-              onClick={() => {
-                if (scope)
-                  void run({ operation: "neighborhood", scope, limit });
-              }}
-            >
-              {activePage?.partial ? "Load next page" : "Expand selected node"}
-            </Button>
-          </div>
-          <p>
-            {mode === "sample"
-              ? "Sample only. Run the live preset before expanding live data."
-              : scope
-                ? `Source ${JSON.stringify(scope.nodeId)} · loaded across filters: ${otherIds.size} unique other nodes · ${sourceRecords.length} relationship records (including ${sourceRecords.filter((edge) => edge.source === edge.target).length} loops)`
-                : "Select a live node to expand."}{" "}
-            Types suggested from loaded data; enter an exact type for unseen
-            data.
-          </p>
-          {scope && (
-            <details>
-              <summary>Preview expansion request</summary>
+                {activePage?.partial
+                  ? "Load next page"
+                  : "Expand selected node"}
+              </Button>
+            </div>
+            <p>
+              {mode === "sample"
+                ? "Sample only. Run the live preset before expanding live data."
+                : scope
+                  ? `Source ${sourceName(graph, scope.nodeId)} · loaded across filters: ${otherIds.size} unique other nodes · ${sourceRecords.length} relationship records (including ${sourceRecords.filter((edge) => edge.source === edge.target).length} loops)`
+                  : "Select a live node to expand."}{" "}
+              Types suggested from loaded data; enter an exact type for unseen
+              data.
+            </p>
+            {scope && (
+              <details>
+                <summary>Preview expansion request</summary>
+                <p>
+                  Draft only. Expand selected node explicitly to execute this
+                  fixed read-only request.
+                </p>
+                <pre>
+                  {JSON.stringify(
+                    { operation: "neighborhood", scope, limit },
+                    null,
+                    2,
+                  )}
+                </pre>
+              </details>
+            )}
+            {activePage && (
               <p>
-                Draft only. Expand selected node explicitly to execute this
-                fixed read-only request.
+                Added {activePage.addedNeighbors} neighbors ·{" "}
+                {activePage.relationshipRecords} relationship records on this
+                page.{" "}
+                {activePage.relationshipRecords === 0
+                  ? "No matching relationship records for this source, direction and type on this page. This does not imply database-wide absence. "
+                  : ""}
+                {activePage.partial
+                  ? "More relationship records available."
+                  : "No more records in this scope."}{" "}
+                {activePage.noNewNeighbors
+                  ? "This page added no new identities."
+                  : ""}
               </p>
-              <pre>
-                {JSON.stringify(
-                  { operation: "neighborhood", scope, limit },
-                  null,
-                  2,
+            )}
+          </details>
+          <details className="read-controls" open>
+            <summary>Cypher · read-only preset & parameters</summary>
+            <p>
+              Only fixed server presets run. No custom Cypher. Initial pages are
+              bounded and cannot be continued; select a node for neighborhood
+              paging.
+            </p>
+            {mode === "sample" ? (
+              <p>Built-in synthetic fixture; no Cypher executed.</p>
+            ) : (
+              <>
+                <p>
+                  Displayed graph provenance:{" "}
+                  {describe(state.successful, graph)}
+                </p>
+                {state.result && (
+                  <>
+                    <pre>{state.result.execution.template}</pre>
+                    <pre>
+                      {JSON.stringify(
+                        state.result.execution.parameters,
+                        null,
+                        2,
+                      )}
+                    </pre>
+                  </>
                 )}
-              </pre>
+                <p>
+                  Latest request: {describe(state.request, graph)} ·{" "}
+                  {state.status}
+                </p>
+              </>
+            )}
+          </details>
+          {scope && (
+            <details className="read-controls">
+              <summary>Exact source ID</summary>
+              <code>{JSON.stringify(scope.nodeId)}</code>
             </details>
           )}
-          {activePage && (
-            <p>
-              Added {activePage.addedNeighbors} neighbors ·{" "}
-              {activePage.relationshipRecords} relationship records on this
-              page.{" "}
-              {activePage.relationshipRecords === 0
-                ? "No matching relationship records for this source, direction and type on this page. This does not imply database-wide absence. "
-                : ""}
-              {activePage.partial
-                ? "More relationship records available."
-                : "No more records in this scope."}{" "}
-              {activePage.noNewNeighbors
-                ? "This page added no new identities."
-                : ""}
-            </p>
-          )}
-        </details>
-        <details className="read-controls">
-          <summary>Cypher · read-only preset & parameters</summary>
-          <p>
-            Only fixed server presets run. No custom Cypher. Initial pages are
-            bounded and cannot be continued; select a node for neighborhood
-            paging.
-          </p>
-          {mode === "sample" ? (
-            <p>Built-in synthetic fixture; no Cypher executed.</p>
-          ) : (
-            <>
-              <p>Displayed graph provenance: {describe(state.successful)}</p>
-              {state.result && (
-                <>
-                  <pre>{state.result.execution.template}</pre>
-                  <pre>
-                    {JSON.stringify(state.result.execution.parameters, null, 2)}
-                  </pre>
-                </>
-              )}
-              <p>
-                Latest request: {describe(state.request)} · {state.status}
-              </p>
-            </>
-          )}
-        </details>
+        </fieldset>
       </section>
       <GraphWorkspace
         graph={graph}
