@@ -5,6 +5,8 @@ description: Run independent, risk-based BN4J exploratory checks and file reprod
 ---
 
 Prioritize independent review for new meaningful UI/rendering, surprising failures, analyst or usability questions and changed high-risk regressions. Use fresh judgment and disposable fixtures. Prefer Orca embedded browser via orca-cli. Prefer fast focused Vitest, existing browser checks or a one-off capture. Add permanent Playwright sparingly for consequential browser-only behavior or regressions lower-level checks cannot catch, with one Chromium worker. Browser verification does not itself require new automated coverage. Wait for observed state. Avoid unchanged reruns.
+
+Periodically use [UX Specialist](../bn4j-expert/references/ux-designer.md) within this independent QA rotation for one actual rendered analyst workflow. Follow its evidence and Proposed suggestion routing; advisory expert work stays read-only and PM alone accepts or rejects suggestions.
 Record SHA, seed/dataset, steps, expected vs actual, console/diagnostics and useful redacted screenshots or traces. Search open and closed issues before filing a concise bug with acceptance. Notify PM immediately for critical findings. Hand off to bn4j-debug. Otherwise batch results.
 
 Routine internal handoffs use [bn4j-caveman](../bn4j-caveman/SKILL.md): decision, SHA or tree, scope, key evidence, blockers with location, limits, next action and local report pointer. Preserve detailed reproduction evidence locally, omit unchanged history and distinguish tested behavior from code findings. Code review does not replace standing QA or required gates. Never delegate, self-approve, merge or change authority.
