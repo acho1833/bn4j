@@ -4,17 +4,32 @@ import {
   Fragment,
   type KeyboardEvent,
   type ReactNode,
+  useCallback,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
 import { Button } from "@/components/ui/button";
 import type { Graph } from "../model";
+import { compareNodes } from "./comparison";
+import { ComparisonPanel } from "./comparison-panel";
+import {
+  type ComparisonPanelState,
+  updateComparisonPanel,
+} from "./comparison-panel-state";
+import {
+  type ComparisonView,
+  ComparisonWorkspaceContext,
+  comparisonHighlights,
+} from "./comparison-workspace";
 import { type EntitySelection, resolveSelection } from "./selection";
 
 export interface GraphWorkspaceProps {
   graph: Graph;
+  /** Full loaded scope when graph is a display-filtered projection. */
+  loadedGraph?: Graph;
   selection: EntitySelection | null;
   onSelectionChange: (selection: EntitySelection | null) => void;
   /** Renderer integration point. Selection stays owned by the caller. */
@@ -24,11 +39,70 @@ export interface GraphWorkspaceProps {
 
 export function GraphWorkspace({
   graph,
+  loadedGraph = graph,
   selection,
   onSelectionChange,
   children,
   provenance = "Sample data · no database connection",
 }: GraphWorkspaceProps) {
+  const [comparison, setComparison] = useState<ComparisonPanelState>({
+    aId: null,
+    bId: null,
+    direction: "outgoing",
+    differencesOnly: false,
+  });
+  const saved = useRef<{
+    selection: EntitySelection | null;
+    focus: HTMLElement | null;
+    collapsedKey: string | null;
+  } | null>(null);
+  const view = useRef<ComparisonView | null>(null);
+  const registerView = useCallback((adapter: ComparisonView) => {
+    view.current = adapter;
+    return () => {
+      if (view.current === adapter) view.current = null;
+    };
+  }, []);
+  const evidence = useMemo(
+    () =>
+      comparison.aId === null || comparison.bId === null
+        ? null
+        : compareNodes(loadedGraph, comparison.aId, comparison.bId, comparison),
+    [loadedGraph, comparison],
+  );
+  const highlights = comparisonHighlights(evidence);
+  function captureComparison() {
+    if (saved.current) return;
+    saved.current = {
+      selection,
+      collapsedKey,
+      focus:
+        document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null,
+    };
+    view.current?.capture();
+  }
+  function pick(slot: "a" | "b", id: string) {
+    captureComparison();
+    setComparison((current) =>
+      updateComparisonPanel(current, { type: "pick", slot, id }),
+    );
+  }
+  function focusEntity(target: EntitySelection | null) {
+    const buttons = Array.from(
+      list.current?.querySelectorAll<HTMLButtonElement>(
+        "button[data-entity-id]",
+      ) ?? [],
+    );
+    const button =
+      buttons.find(
+        (button) =>
+          button.dataset.kind === target?.kind &&
+          button.dataset.entityId === target?.id,
+      ) ?? buttons[0];
+    (button ?? list.current)?.focus({ preventScroll: true });
+  }
   const [collapsedKey, setCollapsedKey] = useState<string | null>(null);
   const selectionKey = selection
     ? JSON.stringify([selection.kind, selection.id])
@@ -96,7 +170,7 @@ export function GraphWorkspace({
     buttons[next]?.focus();
   }
 
-  return (
+  const workspace = (
     <div
       className={`investigation ${resolved && expanded ? "with-inspector" : ""}`}
     >
@@ -113,7 +187,7 @@ export function GraphWorkspace({
         <p className="list-help">
           Tab to explore · ↑ ↓ to move · Enter to inspect
         </p>
-        <div ref={list} className="entity-list">
+        <div ref={list} className="entity-list" tabIndex={-1}>
           {entries.map(({ kind, entity }, index) => {
             const active =
               selection?.kind === kind && selection.id === entity.id;
@@ -174,6 +248,38 @@ export function GraphWorkspace({
                     ›
                   </span>
                 </Button>
+                {kind === "node" && (
+                  <fieldset
+                    aria-label={`Compare node ${JSON.stringify(entity.id)}`}
+                  >
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => pick("a", entity.id)}
+                    >
+                      Use as A
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => pick("b", entity.id)}
+                    >
+                      Use as B
+                    </Button>
+                  </fieldset>
+                )}
+                {(kind === "node"
+                  ? highlights.nodes
+                  : highlights.relationships
+                ).has(entity.id) && (
+                  <span>
+                    {(kind === "node"
+                      ? highlights.nodes
+                      : highlights.relationships
+                    ).get(entity.id)}{" "}
+                    comparison evidence
+                  </span>
+                )}
                 {active && (
                   <Button
                     type="button"
@@ -369,5 +475,47 @@ export function GraphWorkspace({
         </aside>
       )}
     </div>
+  );
+  return (
+    <ComparisonWorkspaceContext
+      value={{
+        pick,
+        evidence,
+        registerView,
+        aId: comparison.aId,
+        bId: comparison.bId,
+      }}
+    >
+      {workspace}
+      <ComparisonPanel
+        graph={loadedGraph}
+        visibleNodeIds={new Set(graph.nodes.map((node) => node.id))}
+        state={comparison}
+        onChange={(next, action) => {
+          if (action.type === "pick" && action.id !== null) captureComparison();
+          setComparison(next);
+        }}
+        onSelectionChange={(target) => {
+          setCollapsedKey(null);
+          onSelectionChange(target);
+        }}
+        onRestore={() => {
+          if (saved.current) {
+            onSelectionChange(saved.current.selection);
+            setCollapsedKey(saved.current.collapsedKey);
+          }
+          view.current?.restore();
+        }}
+        onFocusRequest={(reason, target) => {
+          if (reason === "clear") {
+            const previous = saved.current;
+            saved.current = null;
+            if (previous?.focus?.isConnected)
+              previous.focus.focus({ preventScroll: true });
+            else focusEntity(previous?.selection ?? selection);
+          } else focusEntity(target);
+        }}
+      />
+    </ComparisonWorkspaceContext>
   );
 }
