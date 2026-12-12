@@ -3,6 +3,9 @@
 Server-only, local single-user persistence; Node 24 `node:sqlite`, Effect and Schema.
 There are no renderer, browser storage, routes or Neo4j dependencies.
 
+The store remains independent of transport. The local API adapter described below
+adds typed tRPC access without renderer or Neo4j calls.
+
 ```ts
 const store = await Effect.runPromise(openWorkspaceStore());
 try {
@@ -77,3 +80,66 @@ required before integration or use.
 Focused evidence: `pnpm exec vitest run src/server/workspaces/store.test.ts` uses
 temporary on-disk databases, actual close/reopen, two simultaneous handles,
 synthetic graphs, stale revisions and a SQLite abort trigger to prove rollback.
+
+## Typed local API (#89, server slice of #52)
+
+`AppRouter.workspaces` provides `list` and `load({ id })` queries, plus these
+mutations:
+
+- `create({ name })`: creates an empty saved investigation; never reads a graph.
+- `save({ id, expectedRevision, name, state, approveLiveSnapshot })`: validates
+  the complete plain DTO, then atomically saves one investigation. The boolean
+  is mandatory; `user-snapshot` state requires `true` on every save. The caller
+  must explain local snapshot persistence and obtain explicit user approval
+  before supplying that value. Source classification is supplied by the caller;
+  the server cannot determine whether arbitrary properties came from live data.
+- `setLayout({ expectedRevision, ids, activeId })`: updates saved order and active
+  ID independently of workspace revisions, using the complete saved ID set.
+
+`list` returns metadata only. `load` returns only the chosen saved state. No
+procedure accepts paths, connection settings, credentials or query text, deletes
+state, connects to a database, or executes a graph query. Graph property values
+remain explicitly selected user data under the store contract above. Unknown
+fields, invalid snapshots and unapproved live snapshots fail before store open.
+Conflicts return HTTP 409 / tRPC `CONFLICT` with `Workspace failed: conflict`;
+reload and reconcile explicitly. Other errors expose only allowlisted kinds,
+without underlying storage errors, paths, stacks, request fields or logs.
+
+Workspace access is **disabled by default**. Trusted server configuration
+`BN4J_TRUSTED_LOCAL_ORIGIN` may declare one exact loopback origin, for example
+`http://127.0.0.1:3000`, only when deployment independently binds the listener to
+loopback and forbids remote proxies or tunnels. This setting is a deployment
+assertion, not authentication. Next's Fetch `Request` does not expose the socket
+peer, so Host/Origin alone cannot prove a local peer. Do not enable this adapter
+on a remotely reachable listener, behind a proxy, or in an unverified deployment.
+#52 owns that deployment decision; this change does not set the variable.
+
+When enabled, URL origin and Host must match the configured origin. POST requires
+an exact matching Origin. GET requires either that Origin or `Sec-Fetch-Site:
+same-origin` with no Origin. Cross-site fetch metadata, forwarding headers,
+remote hosts and missing trust configuration fail closed. Server-side callers
+also need explicitly trusted context; request data must never populate that flag.
+Workspace responses use `Cache-Control: no-store`. The shared request boundary
+counts actual streamed POST bytes before tRPC parses JSON, caps complete request
+bodies and URLs at 2 MiB, checks declared lengths, and rejects encoded bodies and
+non-JSON POSTs. The complete DTO envelope also counts against the store's 2 MiB
+validation budget, so available snapshot space is slightly smaller than 2 MiB.
+These checks preserve the existing read procedures. Unrelated reads never open
+or create the workspace store. Each workspace operation acquires and finalizes
+its own handle; injected factories point tests exclusively at disposable paths.
+
+#52 must keep **open tabs** separately from this **saved catalog**. Closing a UI
+tab removes only its open-view membership; it must not call a deletion operation
+or remove that ID from `setLayout`'s complete saved set. Reopening loads that ID
+without rerunning queries. Keep unsaved drafts recoverable in memory, separate
+from explicitly approved persisted state. The saved active ID is an existing
+catalog member; when all views close, #52 chooses or creates Explore explicitly.
+Open-view membership, draft recovery, saved timestamps/staleness presentation and
+Docker volume wiring are left to #52; they are not added to state version 1 here.
+
+`api.test.ts` exercises the request boundary and injected disposable SQLite,
+including isolated snapshots, reopen/order/active ID, independent revisions,
+SQLite abort rollback, invalid/live-unapproved input, actual body byte limits,
+untrusted origins/hosts/proxy headers, safe errors and unrelated-read regression.
+Independent boundary review is required before integration. No Next server,
+browser, container or live graph data is needed for this evidence.

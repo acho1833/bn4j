@@ -1,14 +1,10 @@
-import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import { appRouter } from "../../../../server/router";
+import { createLocalRequestHandler } from "../../../../server/workspaces/transport";
 
 export const runtime = "nodejs";
-function handler(request: Request) {
-  return fetchRequestHandler({
-    endpoint: "/api/trpc",
-    req: request,
-    router: appRouter,
-    createContext: () => ({ signal: request.signal }),
-  });
-}
+const handler = createLocalRequestHandler(
+  appRouter,
+  process.env.BN4J_TRUSTED_LOCAL_ORIGIN,
+);
 
 export { handler as GET, handler as POST };

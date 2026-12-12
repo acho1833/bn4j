@@ -2,9 +2,16 @@ import { initTRPC, TRPCError } from "@trpc/server";
 import { Effect } from "effect";
 import { createReader, type ReadFailure } from "./neo4j";
 import { decodeInput, InitialInput, NeighborhoodInput } from "./neo4j/requests";
+import { openWorkspaceStore } from "./workspaces";
+import {
+  type OpenWorkspaceStore,
+  withWorkspaceStore,
+  workspaceInput,
+} from "./workspaces/api";
 
 export interface ReadContext {
   readonly signal?: AbortSignal;
+  readonly trustedLocalWorkspace?: boolean;
 }
 const t = initTRPC.context<ReadContext>().create({
   errorFormatter({ shape }) {
@@ -12,7 +19,7 @@ const t = initTRPC.context<ReadContext>().create({
     return {
       ...shape,
       message:
-        /^Read failed: (validation|configuration|connection|authentication|timeout|cancelled|decode)$/.test(
+        /^(Read failed: (validation|configuration|connection|authentication|timeout|cancelled|decode)|Workspace failed: (validation|limit|version|conflict|missing|storage|closed|configuration))$/.test(
           shape.message,
         )
           ? shape.message
@@ -48,7 +55,15 @@ function parser<T>(parse: (input: unknown) => T) {
     }
   };
 }
-export function createAppRouter(read = createReader()) {
+export function createAppRouter(
+  read = createReader(),
+  open: OpenWorkspaceStore = openWorkspaceStore,
+) {
+  const local = t.procedure.use(({ ctx, next }) => {
+    if (ctx.trustedLocalWorkspace !== true)
+      throw new TRPCError({ code: "FORBIDDEN", message: "Request failed" });
+    return next();
+  });
   const execute = async (input: unknown, signal?: AbortSignal) => {
     const result = await Effect.runPromise(
       read(input, signal).pipe(
@@ -62,6 +77,36 @@ export function createAppRouter(read = createReader()) {
     return result.page;
   };
   return t.router({
+    workspaces: t.router({
+      list: local.query(() =>
+        withWorkspaceStore(open, (store) => store.list()),
+      ),
+      load: local
+        .input(workspaceInput.load)
+        .query(({ input }) =>
+          withWorkspaceStore(open, (store) => store.load(input.id)),
+        ),
+      create: local
+        .input(workspaceInput.create)
+        .mutation(({ input }) =>
+          withWorkspaceStore(open, (store) => store.create(input.name)),
+        ),
+      save: local.input(workspaceInput.save).mutation(({ input }) =>
+        withWorkspaceStore(open, (store) =>
+          store.save(input.id, input.expectedRevision, {
+            name: input.name,
+            state: input.state,
+          }),
+        ),
+      ),
+      setLayout: local
+        .input(workspaceInput.layout)
+        .mutation(({ input }) =>
+          withWorkspaceStore(open, (store) =>
+            store.setLayout(input.expectedRevision, input.ids, input.activeId),
+          ),
+        ),
+    }),
     initial: t.procedure
       .input(parser((input) => decodeInput(InitialInput, input)))
       .query(({ input, ctx, signal }) =>
