@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { claim, github } from "./issues.ts";
 import { launchArgs, manager, orca, preflight, usage } from "./orca.ts";
+import { current, recover } from "./recovery.ts";
 import { type Job, open, sol, targets, validate } from "./state.ts";
 import {
   applyReading,
@@ -29,6 +30,20 @@ function status() {
     remaining: w.remaining,
     resetAt: w.reset ? new Date(Number(w.reset)).toISOString() : null,
     usageError: w.error,
+    pendingReview: state
+      .pending()
+      .map(({ issue, tree, dispatch, released, evidence }) => ({
+        issue,
+        tree,
+        dispatch,
+        released,
+        proof: JSON.parse(String(evidence)),
+      })),
+    monitorNotice: state.db
+      .prepare(
+        "SELECT at,event FROM history WHERE event LIKE 'notice %' ORDER BY rowid DESC LIMIT 1",
+      )
+      .get(),
     jobs: state.jobs().map((j) => ({
       ...j,
       reassess:
@@ -259,9 +274,44 @@ try {
         github("list", "--state", "open", "--json", "number,title,labels"),
       );
       break;
+    case "recovery-check": {
+      // Local Orca precheck. Never launch, change control state, or update GitHub here.
+      const token = String(snapshot(state).token);
+      if (
+        state.control().mode !== "running" ||
+        state.control().manager !== arg ||
+        manager() !== arg ||
+        state.jobs().some((j) => !j.dispatch) ||
+        (await measure(state)).held ||
+        usage().reset ||
+        !current(state, token)
+      ) {
+        process.exitCode = 1;
+        break;
+      }
+      recover(state, token);
+      const s = status();
+      if (
+        !current(state, token) ||
+        state.jobs().some((j) => !j.dispatch) ||
+        !(
+          s.pendingReview.length ||
+          s.jobs.some((j) => j.reassess) ||
+          state.jobs().filter((j) => j.role === "dev").length < 2 ||
+          (s.monitorNotice && Date.now() - Number(s.monitorNotice.at) < 900000)
+        )
+      ) {
+        process.exitCode = 1;
+        break;
+      }
+      print("Check local BN4J handoffs and available capacity");
+      break;
+    }
     case "settle": {
       requireManager();
-      const j = state.jobs().find((j) => j.dispatch === arg);
+      const j = [...state.jobs(), ...state.pending()].find(
+        (j) => j.dispatch === arg,
+      );
       if (!j || !owner) throw Error("Provide dispatch and completion evidence");
       const r = orca(
         "orchestration",
@@ -296,6 +346,7 @@ try {
             j.issue,
             JSON.stringify({ job: j, evidence: [owner, ...rest] }),
           );
+        state.db.prepare("DELETE FROM handoffs WHERE dispatch=?").run(arg);
         state.db.prepare("DELETE FROM jobs WHERE dispatch=?").run(arg);
       });
       break;
@@ -310,7 +361,7 @@ try {
     default:
       throw Error("Unknown command");
   }
-  if (action !== "precheck") print(status());
+  if (action !== "precheck" && action !== "recovery-check") print(status());
 } catch (e) {
   console.error(String(e));
   process.exitCode = 1;

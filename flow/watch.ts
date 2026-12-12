@@ -75,7 +75,6 @@ export async function monitor(s: State, token: string, halt: () => void) {
       await sleep(Math.min(60000, reset - Date.now() + 1000));
       continue;
     }
-    let sending = false;
     try {
       const load = await measure(s);
       const result = applyReading(s, usage(), token);
@@ -98,27 +97,64 @@ export async function monitor(s: State, token: string, halt: () => void) {
         snapshot(s).token === token &&
         s.control().mode === "running"
       ) {
-        sending = true;
         for (const j of stale)
           s.db
             .prepare("INSERT INTO history VALUES(?,?,?)")
             .run(Date.now(), j.issue, `late ${j.tree} ${j.updated}`);
-        orca(
-          "orchestration",
-          "send",
-          "--to",
-          `orca_session_id:${s.control().manager}`,
-          "--subject",
-          stale.length ? "BN4J progress review due" : "BN4J capacity restored",
-          "--body",
-          "Check pnpm bn4j status and reconcile interrupted dispatches before continuing the authorized batch.",
-        );
+        // The watcher inherits the Home session. Sending mail to itself is rejected.
+        // Persist first, then post a passive local note. The scheduled Home check
+        // can pick this up even if delivery is unavailable or uncertain.
+        const reason = stale.length
+          ? "Progress review due for " +
+            stale.map((j) => `#${j.issue}`).join(", ")
+          : "Capacity restored";
+        const notice = s.db
+          .prepare("INSERT INTO history VALUES(?,0,?)")
+          .run(Date.now(), `notice pending ${reason}`);
+        try {
+          const { items } = orca(
+            "bot",
+            "item",
+            "list",
+            "--all",
+            "--link",
+            "https://github.com/acho1833/bn4j/issues/43",
+          );
+          if (snapshot(s).token !== token || s.control().mode !== "running")
+            return;
+          if (
+            items?.length !== 1 ||
+            items[0].chat?.kind !== "home" ||
+            items[0].chat.id !== s.control().manager ||
+            !Number.isSafeInteger(items[0].number)
+          )
+            throw Error("No unique Home item");
+          orca(
+            "bot",
+            "item",
+            "comment",
+            String(items[0].number),
+            "--text",
+            reason +
+              ". Check Flow status and verify worker evidence before proceeding.",
+          );
+          s.db
+            .prepare("UPDATE history SET event=? WHERE rowid=?")
+            .run(`notice posted ${reason}`, notice.lastInsertRowid);
+        } catch {
+          s.db
+            .prepare("UPDATE history SET event=? WHERE rowid=?")
+            .run(
+              `notice delivery unconfirmed ${reason}`,
+              notice.lastInsertRowid,
+            );
+        }
       }
     } catch (e) {
       s.transaction(() => {
         if (snapshot(s).token !== token) return;
         s.db.prepare("UPDATE watch SET error=?").run(String(e));
-        if (String(e).includes("Shutdown not proven") || sending) {
+        if (String(e).includes("Shutdown not proven")) {
           s.db.exec(
             "UPDATE control SET mode='paused'; UPDATE watch SET token=''",
           );
