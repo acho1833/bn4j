@@ -4,6 +4,7 @@ import {
   Fragment,
   type KeyboardEvent,
   type ReactNode,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -32,6 +33,7 @@ export function GraphWorkspace({
     : null;
   const expanded = collapsedKey !== selectionKey;
   const list = useRef<HTMLDivElement | null>(null);
+  const listDescriptionId = useId();
   const closeButton = useRef<HTMLButtonElement | null>(null);
   const [revealRequest, setRevealRequest] = useState(0);
   useLayoutEffect(() => {
@@ -110,7 +112,7 @@ export function GraphWorkspace({
           Tab to explore · ↑ ↓ to move · Enter to inspect
         </p>
         <div ref={list} className="entity-list">
-          {entries.map(({ kind, entity }) => {
+          {entries.map(({ kind, entity }, index) => {
             const active =
               selection?.kind === kind && selection.id === entity.id;
             const title =
@@ -125,6 +127,7 @@ export function GraphWorkspace({
                   className={`entity-row ${active ? "selected" : ""}`}
                   aria-pressed={active}
                   aria-label={`${kind} ${entity.id}: ${title}`}
+                  aria-describedby={`${listDescriptionId}-${index}`}
                   data-kind={kind}
                   data-entity-id={entity.id}
                   onKeyDown={navigate}
@@ -136,8 +139,16 @@ export function GraphWorkspace({
                   <span className={`entity-icon ${kind}`} aria-hidden="true">
                     {kind === "node" ? "○" : "↗"}
                   </span>
-                  <span className="entity-copy">
-                    <span className="entity-title">{title}</span>
+                  <span
+                    className="entity-copy"
+                    id={`${listDescriptionId}-${index}`}
+                  >
+                    <span className="entity-title">
+                      {"labels" in entity ? nodeName(entity.id) : title}
+                    </span>
+                    {"labels" in entity && (
+                      <span className="muted">{title}</span>
+                    )}
                     <span className="entity-id">
                       {kind} <code>{JSON.stringify(entity.id)}</code>
                     </span>

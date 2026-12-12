@@ -5,6 +5,8 @@ import { Button } from "@/components/ui/button";
 import type { EntitySelection } from "../graph/inspector/selection";
 import { GraphWorkspace } from "../graph/inspector/workspace";
 import { emptyGraph, type Graph } from "../graph/model";
+import { WorkspaceScene } from "../graph/view/workspace-scene";
+import "../graph/view/workspace.css";
 
 export function SampleWorkspace({ sample }: { sample: Graph }) {
   const [selection, setSelection] = useState<EntitySelection | null>(null);
@@ -34,25 +36,11 @@ export function SampleWorkspace({ sample }: { sample: Graph }) {
           </Button>
         </div>
       </header>
-      <div className="workspace-intro" id="main-workspace">
-        <div>
-          <div className="breadcrumb">
-            Workspace <span>/</span> Getting started
-          </div>
-          <h1>
-            A closer look at your connections
-            <span className="intro-period">.</span>
-          </h1>
-          <p>
-            Explore the result. Follow a relationship. Find the detail that
-            matters.
-          </p>
-        </div>
-        <div className="workspace-number" aria-hidden="true">
-          01 <span>/ EXPLORE</span>
-        </div>
-      </div>
-      <section className="query-summary" aria-label="Sample query summary">
+      <section
+        id="main-workspace"
+        className="query-summary"
+        aria-label="Sample query summary"
+      >
         <div className="query-label">
           <span className="query-dot" />
           <strong>{empty ? "Empty result" : "People & connections"}</strong>
@@ -82,7 +70,14 @@ export function SampleWorkspace({ sample }: { sample: Graph }) {
         graph={graph}
         selection={selection}
         onSelectionChange={setSelection}
-      />
+      >
+        <WorkspaceScene
+          graph={graph}
+          selection={selection}
+          onSelectionChange={setSelection}
+          theme={theme}
+        />
+      </GraphWorkspace>
       <footer className="workspace-footer">
         <span>Built for curiosity.</span>
         <span>Sample workspace · Read-only fixture</span>
