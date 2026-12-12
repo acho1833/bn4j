@@ -10,6 +10,7 @@ import { GraphWorkspace } from "../graph/inspector/workspace";
 import type { Graph } from "../graph/model";
 import type { NeighborhoodScope } from "../graph/query";
 import { ReadDiagnostics } from "../graph/query/read-diagnostics";
+import { SessionDraft } from "../graph/query/session-draft";
 import { scopeIdentity, type WorkspaceRequest } from "../graph/query/workspace";
 import { InvestigationScene } from "../graph/view/workspace-scene";
 import { WorkspaceTabStrip } from "../graph/workspaces/tab-strip";
@@ -119,6 +120,7 @@ function ActiveInvestigation({
   }
   const graph = mode === "sample" ? sample : state.graph;
   const { sceneState } = tabs.scene(session.key, mode);
+  const draft = tabs.draft(session.key, mode);
   const scope: NeighborhoodScope | null =
     selection?.kind === "node"
       ? {
@@ -268,9 +270,8 @@ function ActiveInvestigation({
           <Button
             variant="outline"
             onClick={() => {
-              live.cancel();
+              tabs.showSample(session.key);
               setState(live.getState());
-              session.view.mode = "sample";
               setMode("sample");
               setSelection(null);
             }}
@@ -518,6 +519,14 @@ function ActiveInvestigation({
               </>
             )}
           </details>
+          <SessionDraft
+            key={mode}
+            {...draft}
+            onChange={(next) => {
+              draft.onChange(next);
+              onRefresh();
+            }}
+          />
           {scope && (
             <details className="read-controls">
               <summary>Exact source ID</summary>

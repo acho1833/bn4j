@@ -43,6 +43,97 @@ function fixture() {
   return { tabs, initial, neighborhood };
 }
 
+it("retains isolated inert drafts and named favorites across two tabs, sources and reopen", async () => {
+  const { tabs, initial, neighborhood } = fixture();
+  const a = tabs.current();
+  const offline = tabs.draft(a.key, "sample");
+  offline.onChange({ context: offline.context, text: "private offline draft" });
+  const preview = tabs.history.previewFavorite(offline.context, {
+    name: "Offline favorite",
+    includeQueryText: true,
+    queryText: "explicit text",
+  });
+  expect(preview.ok).toBe(true);
+  if (!preview.ok) throw Error("Missing favorite preview");
+  const saved = tabs.history.saveFavorite(offline.context, preview.value);
+  expect(saved.ok).toBe(true);
+  const b = tabs.controller.create();
+  const other = tabs.draft(b, "sample");
+  expect(other.context.tab).not.toBe(offline.context.tab);
+  expect(tabs.history.searchFavorites(other.context)).toEqual([]);
+  expect(other.value.text).toBe("");
+  other.onChange({ context: other.context, text: "B draft" });
+  await tabs.controller.activate(a.key);
+  offline.onChange({ context: offline.context, text: "stale callback" });
+  expect(tabs.draft(a.key, "sample").value.text).toBe("private offline draft");
+  expect(tabs.history.searchFavorites(offline.context)).toHaveLength(1);
+  expect(initial).not.toHaveBeenCalled();
+  expect(neighborhood).not.toHaveBeenCalled();
+  await tabs.run(a.key, { operation: "initial", limit: 25 });
+  const live = tabs.draft(a.key, "live");
+  expect(live.context.source.kind).toBe("live");
+  expect(live.context.tab).toBe(offline.context.tab);
+  expect(live.value.text).toBe("");
+  expect(tabs.history.searchFavorites(live.context)).toEqual([]);
+  live.onChange({ context: live.context, text: "private live draft" });
+  tabs.showSample(a.key);
+  live.onChange({ context: live.context, text: "late live edit" });
+  expect(tabs.draft(a.key, "sample").value.text).toBe("private offline draft");
+  tabs.controller.close(a.key);
+  await tabs.controller.activate(a.key);
+  expect(tabs.draft(a.key, "sample").value.text).toBe("private offline draft");
+  expect(tabs.draft(a.key, "live").value.text).toBe("private live draft");
+  expect(tabs.history.searchFavorites(offline.context)[0]?.name).toBe(
+    "Offline favorite",
+  );
+  expect(tabs.draft(b, "sample").value.text).toBe("B draft");
+  expect(initial).toHaveBeenCalledTimes(1);
+});
+
+it("records fresh and cancelled reads only in their live context and ignores late source callbacks", async () => {
+  const { tabs, initial } = fixture();
+  const a = tabs.current();
+  const offline = tabs.draft(a.key, "sample");
+  const live = tabs.draft(a.key, "live");
+  await tabs.run(a.key, { operation: "initial", limit: 25 });
+  const retained = a.live.getState();
+  let resolve!: (value: ReadPage) => void;
+  let started!: () => void;
+  const ready = new Promise<void>((done) => {
+    started = done;
+  });
+  initial.mockImplementationOnce(() => {
+    started();
+    return new Promise<ReadPage>((done) => {
+      resolve = done;
+    });
+  });
+  const pending = tabs.run(a.key, { operation: "initial", limit: 26 });
+  await ready;
+  tabs.showSample(a.key);
+  expect(await pending).toBe(false);
+  resolve(page("late-secret"));
+  await Promise.resolve();
+  expect(a.view.mode).toBe("sample");
+  expect(a.live.getState().result).toBe(retained.result);
+  expect(a.live.getState().graph).toBe(retained.graph);
+  expect(tabs.history.searchHistory(offline.context)).toEqual([]);
+  expect(tabs.history.searchHistory(live.context)).toMatchObject([
+    { operation: "initial", status: "cancelled" },
+    { operation: "initial", status: "success", rows: 1 },
+  ]);
+  expect(JSON.stringify(tabs.history.searchHistory(live.context))).not.toMatch(
+    /secret|fixed read|fetchLimit|parameters|template/,
+  );
+  const b = tabs.controller.create();
+  expect(tabs.history.searchHistory(tabs.draft(b, "live").context)).toEqual([]);
+  await tabs.controller.activate(a.key);
+  expect(tabs.history.searchHistory(live.context)).toHaveLength(2);
+  tabs.history.clearHistory(live.context);
+  expect(tabs.history.searchHistory(live.context)).toEqual([]);
+  expect(initial).toHaveBeenCalledTimes(2);
+});
+
 it("starts one interactive Explore sample without requests and projects metadata without graphs", () => {
   const { tabs, initial, neighborhood } = fixture();
   expect(tabs.summary().open).toHaveLength(1);

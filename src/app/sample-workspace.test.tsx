@@ -76,6 +76,11 @@ it("composes compact details, catalog and diagnostics without losing entity iden
   expect(html).toContain("Cypher · read-only preset &amp; parameters");
   expect(html).toContain("Database catalog");
   expect(html).toContain("Read diagnostics");
+  expect(html).toContain('aria-label="Session-only query draft"');
+  expect(html).toContain("Query draft (session only)");
+  expect(html).toContain("History and favorites");
+  expect(html).toContain("Offline snapshot");
+  expect(html).toContain("Parameters are never saved");
   expect(html).toContain("Open built-in route example");
   expect(html).toContain("Friends of friends · exactly two hops");
   expect(html).toContain("Friends of friends · within two hops");

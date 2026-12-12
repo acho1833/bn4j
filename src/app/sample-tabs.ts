@@ -2,6 +2,11 @@ import type { EntitySelection } from "../graph/inspector/selection";
 import type { Graph } from "../graph/model";
 import type { NeighborhoodScope, ReadClient } from "../graph/query";
 import {
+  createSessionHistory,
+  type HistoryContext,
+} from "../graph/query/history";
+import type { SessionDraftValue } from "../graph/query/session-draft";
+import {
   createWorkspaceQuery,
   type WorkspaceRequest,
 } from "../graph/query/workspace";
@@ -34,6 +39,17 @@ interface InvestigationSceneMemory {
  * Scene state uses the controlled binding; inspector private state stays local.
  */
 export function createSampleTabs(sample: Graph, client: ReadClient) {
+  const history = createSessionHistory();
+  // This client has one server-configured connection/database for its lifetime.
+  // Identities never contain configuration, database names or credentials.
+  const connection = Symbol();
+  const database = Symbol();
+  // tRPC methods are callable proxies: binding one invokes a remote "bind"
+  // procedure. Adapt at the app boundary before history observes the reads.
+  const reads: ReadClient = {
+    initial: { query: (...args) => client.initial.query(...args) },
+    neighborhood: { query: (...args) => client.neighborhood.query(...args) },
+  };
   let serial = 0;
   let generation = 0;
   let sceneSerial = 0;
@@ -46,6 +62,7 @@ export function createSampleTabs(sample: Graph, client: ReadClient) {
       name: string;
       sample: Graph;
       live: ReturnType<typeof createWorkspaceQuery>;
+      drafts: Record<InvestigationView["mode"], SessionDraftValue>;
       view: InvestigationView;
       scenes: Partial<
         Record<InvestigationView["mode"], InvestigationSceneMemory>
@@ -66,11 +83,27 @@ export function createSampleTabs(sample: Graph, client: ReadClient) {
   function create() {
     leave();
     const key = `explore:${++serial}`;
+    const tab = Symbol();
+    const liveContext: HistoryContext = Object.freeze({
+      tab,
+      source: Object.freeze({ kind: "live", connection, database }),
+    });
+    const offlineContext: HistoryContext = Object.freeze({
+      tab,
+      source: Object.freeze({ kind: "offline", snapshot: Symbol() }),
+    });
     sessions.set(key, {
       key,
       name: "Explore",
       sample,
-      live: createWorkspaceQuery(client),
+      live: createWorkspaceQuery(reads, {
+        session: history,
+        context: liveContext,
+      }),
+      drafts: {
+        sample: { context: offlineContext, text: "" },
+        live: { context: liveContext, text: "" },
+      },
       scenes: {},
       sceneSource: null,
       sceneGeneration: 0,
@@ -130,6 +163,36 @@ export function createSampleTabs(sample: Graph, client: ReadClient) {
   return {
     controller,
     current,
+    history,
+    /** A binding expires on tab/source exit or a newer edit, including A/B/A. */
+    draft(key: string, source: InvestigationView["mode"]) {
+      const session = current(key);
+      const value = session.drafts[source];
+      const activation = generation;
+      return {
+        session: history,
+        context: value.context,
+        value,
+        onChange(next: SessionDraftValue) {
+          if (
+            active !== key ||
+            generation !== activation ||
+            session.view.mode !== source ||
+            session.drafts[source] !== value ||
+            next.context !== value.context
+          )
+            return;
+          session.drafts[source] = { context: value.context, text: next.text };
+        },
+      };
+    },
+    showSample(key: string) {
+      if (key !== active) return;
+      leave();
+      const session = current(key);
+      session.view.mode = "sample";
+      session.view.selection = null;
+    },
     /** Full canonical graph only: evidence projections must not own placement. */
     scene(key: string, source: InvestigationView["mode"]) {
       const session = current(key);
@@ -222,7 +285,10 @@ export function createSampleTabs(sample: Graph, client: ReadClient) {
         } else {
           delete session.scenes.live;
         }
-        if (session.view.mode === "sample") session.view.selection = null;
+        if (session.view.mode === "sample") {
+          generation++;
+          session.view.selection = null;
+        }
         session.view.mode = "live";
       }
       return true;

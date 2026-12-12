@@ -1,0 +1,17 @@
+.editor {
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.editor textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 8rem;
+  resize: vertical;
+  font: inherit;
+}
+
+.editor button {
+  justify-self: start;
+}
