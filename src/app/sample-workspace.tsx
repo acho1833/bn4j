@@ -1,18 +1,131 @@
 "use client";
 
-import { useState } from "react";
+import { createTRPCClient, httpLink } from "@trpc/client";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import type { EntitySelection } from "../graph/inspector/selection";
 import { GraphWorkspace } from "../graph/inspector/workspace";
-import { emptyGraph, type Graph } from "../graph/model";
+import type { Graph } from "../graph/model";
+import type { NeighborhoodScope } from "../graph/query";
+import {
+  createWorkspaceQuery,
+  scopeIdentity,
+  type WorkspaceRequest,
+} from "../graph/query/workspace";
 import { WorkspaceScene } from "../graph/view/workspace-scene";
+import type { AppRouter } from "../server/router";
 import "../graph/view/workspace.css";
 
+function describe(request: WorkspaceRequest | null) {
+  if (!request) return "No live request yet";
+  return request.operation === "initial"
+    ? `Initial preset · ${request.limit} rows`
+    : `${request.scope.direction} · ${request.scope.relationshipType ?? "all types"} · source ${JSON.stringify(request.scope.nodeId)} · ${request.limit} rows per page`;
+}
+
 export function SampleWorkspace({ sample }: { sample: Graph }) {
+  const [live] = useState(() =>
+    createWorkspaceQuery(
+      createTRPCClient<AppRouter>({ links: [httpLink({ url: "/api/trpc" })] }),
+    ),
+  );
+  const [state, setState] = useState(live.getState);
+  const [mode, setMode] = useState<"sample" | "live">("sample");
   const [selection, setSelection] = useState<EntitySelection | null>(null);
-  const [empty, setEmpty] = useState(false);
   const [theme, setTheme] = useState<"light" | "dark">("dark");
-  const graph = empty ? emptyGraph : sample;
+  const [direction, setDirection] =
+    useState<NeighborhoodScope["direction"]>("both");
+  const [relationshipType, setRelationshipType] = useState("");
+  const [limit, setLimit] = useState(25);
+  const [loadingVisible, setLoadingVisible] = useState(false);
+  const graph = mode === "sample" ? sample : state.graph;
+  const scope: NeighborhoodScope | null =
+    selection?.kind === "node"
+      ? {
+          nodeId: selection.id,
+          direction,
+          relationshipType: relationshipType || null,
+        }
+      : null;
+  const scopeKey = scope ? scopeIdentity(scope) : null;
+  const sourceRecords = scope
+    ? graph.relationships.filter(
+        (edge) => edge.source === scope.nodeId || edge.target === scope.nodeId,
+      )
+    : [];
+  const otherIds = new Set(
+    sourceRecords
+      .flatMap((edge) => [edge.source, edge.target])
+      .filter((id) => id !== scope?.nodeId),
+  );
+  const activePage =
+    mode === "live" && scopeKey !== null && state.pageScope === scopeKey
+      ? state.result
+      : null;
+  const busy = state.status === "loading";
+  useEffect(() => () => live.cancel(), [live]);
+  useEffect(() => {
+    if (!busy) {
+      setLoadingVisible(false);
+      return;
+    }
+    const timer = setTimeout(() => setLoadingVisible(true), 180);
+    return () => clearTimeout(timer);
+  }, [busy]);
+  function updateScope(next: NeighborhoodScope | null) {
+    live.setScope(next);
+    setState(live.getState());
+  }
+  function chooseSelection(next: EntitySelection | null) {
+    setSelection(next);
+    updateScope(
+      next?.kind === "node"
+        ? {
+            nodeId: next.id,
+            direction,
+            relationshipType: relationshipType || null,
+          }
+        : null,
+    );
+  }
+  async function run(request: WorkspaceRequest) {
+    const prior = live.getState().result;
+    const pending = live.run(request);
+    setState(live.getState());
+    await pending;
+    const next = live.getState();
+    setState(next);
+    if (
+      next.status === "success" &&
+      next.result !== prior &&
+      mode === "sample"
+    ) {
+      setMode("live");
+      setSelection(null);
+    }
+  }
+  const status =
+    mode === "sample" &&
+    !["loading", "error", "cancelled"].includes(state.status)
+      ? "Explorable sample · built-in synthetic fixture"
+      : state.status === "loading"
+        ? loadingVisible
+          ? "Loading read-only page… Previous useful graph retained."
+          : "Request started"
+        : state.status === "error"
+          ? `Read failed (${state.error}). Previous useful graph retained.`
+          : state.status === "cancelled"
+            ? "Read cancelled. Previous useful graph retained."
+            : state.status === "idle"
+              ? "Live session · run the preset to begin"
+              : state.result?.empty
+                ? "Empty result · no nodes returned"
+                : state.result?.partial
+                  ? "Partial result · more records exist; no total inferred"
+                  : "Read complete";
+  const types = [
+    ...new Set(graph.relationships.map((edge) => edge.type)),
+  ].sort();
   return (
     <main className="workspace" data-theme={theme}>
       <header className="topbar">
@@ -25,10 +138,11 @@ export function SampleWorkspace({ sample }: { sample: Graph }) {
           Workspace
         </a>
         <div className="topbar-actions">
-          <span className="sample-badge">SAMPLE WORKSPACE</span>
+          <span className="sample-badge">
+            {mode === "sample" ? "SAMPLE WORKSPACE" : "LIVE · READ ONLY"}
+          </span>
           <Button
             variant="outline"
-            type="button"
             className="theme-button"
             onClick={() => setTheme(theme === "light" ? "dark" : "light")}
           >
@@ -39,48 +153,229 @@ export function SampleWorkspace({ sample }: { sample: Graph }) {
       <section
         id="main-workspace"
         className="query-summary"
-        aria-label="Sample query summary"
+        aria-label="Read-only query controls"
       >
         <div className="query-label">
           <span className="query-dot" />
-          <strong>{empty ? "Empty result" : "People & connections"}</strong>
-          <span className="muted">Built-in model fixture</span>
-        </div>
-        <div className="query-counts" aria-live="polite">
-          <span>
-            <strong>{graph.nodes.length}</strong> nodes
+          <strong>
+            {mode === "sample" ? "People & connections" : "Live investigation"}
+          </strong>
+          <span className="muted">
+            {graph.nodes.length} nodes · {graph.relationships.length}{" "}
+            relationship records ·{" "}
+            {
+              graph.relationships.filter((edge) => edge.source === edge.target)
+                .length
+            }{" "}
+            loops
           </span>
-          <span>
-            <strong>{graph.relationships.length}</strong> relationships
-          </span>
         </div>
-        <Button
-          variant="outline"
-          type="button"
-          className="secondary-button"
-          onClick={() => {
-            setEmpty(!empty);
-            setSelection(null);
-          }}
-        >
-          {empty ? "Load sample" : "Show empty result"}
-        </Button>
+        <div className="query-actions">
+          <label>
+            Page rows{" "}
+            <input
+              aria-label="Page rows"
+              type="number"
+              min={1}
+              max={500}
+              value={limit}
+              onChange={(event) => setLimit(Number(event.target.value))}
+            />
+          </label>
+          <Button
+            variant="outline"
+            disabled={
+              busy || !Number.isInteger(limit) || limit < 1 || limit > 500
+            }
+            onClick={() => void run({ operation: "initial", limit })}
+          >
+            Run live preset
+          </Button>
+          <Button
+            variant="outline"
+            onClick={() => {
+              live.cancel();
+              setState(live.getState());
+              setMode("sample");
+              setSelection(null);
+            }}
+          >
+            Show sample
+          </Button>
+          {busy && (
+            <Button
+              variant="outline"
+              onClick={() => {
+                live.cancel();
+                setState(live.getState());
+              }}
+            >
+              Cancel read
+            </Button>
+          )}
+          {(state.status === "error" || state.status === "cancelled") &&
+            state.request && (
+              <Button
+                variant="outline"
+                disabled={
+                  state.request.operation === "neighborhood" &&
+                  (!scope || scopeIdentity(state.request.scope) !== scopeKey)
+                }
+                onClick={() => {
+                  if (state.request) void run(state.request);
+                }}
+              >
+                Retry read
+              </Button>
+            )}
+        </div>
+        <p className="read-status" role="status" aria-live="polite">
+          {status}
+        </p>
+        <nav className="workspace-jumps" aria-label="Workspace sections">
+          <a href="#entities-heading">Jump to entities</a>
+          <a href="#entity-inspector">Jump to details</a>
+        </nav>
+        <details className="read-controls">
+          <summary>Filters · selective expansion</summary>
+          <p>
+            Select a node, choose direction and type, then request a bounded
+            page. Selection never fetches. Filters apply to future reads; loaded
+            records remain recoverable.
+          </p>
+          <div className="query-actions">
+            <label>
+              Direction{" "}
+              <select
+                value={direction}
+                onChange={(event) => {
+                  const value = event.target
+                    .value as NeighborhoodScope["direction"];
+                  setDirection(value);
+                  updateScope(scope ? { ...scope, direction: value } : null);
+                }}
+              >
+                <option value="both">Both directions</option>
+                <option value="incoming">Incoming</option>
+                <option value="outgoing">Outgoing</option>
+              </select>
+            </label>
+            <label>
+              Relationship type{" "}
+              <input
+                list="relationship-types"
+                placeholder="All types"
+                value={relationshipType}
+                maxLength={256}
+                onChange={(event) => {
+                  setRelationshipType(event.target.value);
+                  updateScope(
+                    scope
+                      ? {
+                          ...scope,
+                          relationshipType: event.target.value || null,
+                        }
+                      : null,
+                  );
+                }}
+              />
+            </label>
+            <datalist id="relationship-types">
+              {types.map((type) => (
+                <option key={type} value={type} />
+              ))}
+            </datalist>
+            <Button
+              variant="outline"
+              disabled={
+                mode !== "live" ||
+                !scope ||
+                busy ||
+                activePage?.exhausted ||
+                !Number.isInteger(limit) ||
+                limit < 1 ||
+                limit > 500
+              }
+              onClick={() => {
+                if (scope)
+                  void run({ operation: "neighborhood", scope, limit });
+              }}
+            >
+              {activePage?.partial ? "Load next page" : "Expand selected node"}
+            </Button>
+          </div>
+          <p>
+            {mode === "sample"
+              ? "Sample only. Run the live preset before expanding live data."
+              : scope
+                ? `Source ${JSON.stringify(scope.nodeId)} · loaded across filters: ${otherIds.size} unique other nodes · ${sourceRecords.length} relationship records (including ${sourceRecords.filter((edge) => edge.source === edge.target).length} loops)`
+                : "Select a live node to expand."}{" "}
+            Types suggested from loaded data; enter an exact type for unseen
+            data.
+          </p>
+          {activePage && (
+            <p>
+              {activePage.partial
+                ? "More relationship records available."
+                : "No more records in this scope."}{" "}
+              {activePage.noNewNeighbors
+                ? "This page added no new identities."
+                : ""}
+            </p>
+          )}
+        </details>
+        <details className="read-controls">
+          <summary>Cypher · read-only preset & parameters</summary>
+          <p>
+            Only fixed server presets run. No custom Cypher. Initial pages are
+            bounded and cannot be continued; select a node for neighborhood
+            paging.
+          </p>
+          {mode === "sample" ? (
+            <p>Built-in synthetic fixture; no Cypher executed.</p>
+          ) : (
+            <>
+              <p>Displayed graph provenance: {describe(state.successful)}</p>
+              {state.result && (
+                <>
+                  <pre>{state.result.execution.template}</pre>
+                  <pre>
+                    {JSON.stringify(state.result.execution.parameters, null, 2)}
+                  </pre>
+                </>
+              )}
+              <p>
+                Latest request: {describe(state.request)} · {state.status}
+              </p>
+            </>
+          )}
+        </details>
       </section>
       <GraphWorkspace
         graph={graph}
         selection={selection}
-        onSelectionChange={setSelection}
+        onSelectionChange={chooseSelection}
+        provenance={
+          mode === "sample"
+            ? "Sample data · built-in synthetic fixture"
+            : "Live data · retained successful reads"
+        }
       >
         <WorkspaceScene
+          key={mode}
           graph={graph}
           selection={selection}
-          onSelectionChange={setSelection}
+          onSelectionChange={chooseSelection}
           theme={theme}
         />
       </GraphWorkspace>
       <footer className="workspace-footer">
         <span>Built for curiosity.</span>
-        <span>Sample workspace · Read-only fixture</span>
+        <span>
+          {mode === "sample"
+            ? "Sample workspace · Read-only fixture"
+            : "Live investigation · Read-only server presets"}
+        </span>
       </footer>
     </main>
   );

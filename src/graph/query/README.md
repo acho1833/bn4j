@@ -53,3 +53,12 @@ merges and are scoped to source, direction and relationship type. Filter changes
 discard cursors without removing already useful graph data. Exhausted scopes do
 not fetch again until invalidated. Display actual `result.execution.template` and
 `parameters` as text, never executable Cypher or HTML. Limits remain 1–500.
+
+`createWorkspaceQuery` in `workspace.ts` adds request provenance for the rendered
+workspace. It keeps the latest attempted request separate from the successful
+request attached to retained results. Its page scope is invalidated immediately
+on source/direction/type changes; changing the page size retains continuation.
+`setScope(null)` clears paging when selection leaves a node. Neither controller
+fetches on selection. The UI suggests relationship types from loaded records and
+accepts exact types for unseen data; no database-wide type catalog exists in the
+current server interface. Initial truncation requires neighborhood exploration.

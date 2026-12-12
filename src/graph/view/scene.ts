@@ -11,6 +11,40 @@ export interface EdgePath {
   label: Point;
 }
 
+/** Keep cached positions for filtered records; only new identities need placement. */
+export function reconcilePositions(
+  graph: Graph,
+  previous: readonly PositionedNode[],
+): readonly PositionedNode[] {
+  if (!previous.length) return initialPositions(graph);
+  const known = new Set(previous.map((node) => node.id));
+  const requests = graph.nodes
+    .filter((node) => !known.has(node.id))
+    .map((node) => ({ id: node.id, radius: 32 }));
+  if (!requests.length) return previous;
+  const connecting = graph.relationships.find(
+    (edge) => known.has(edge.source) !== known.has(edge.target),
+  );
+  const anchor = connecting
+    ? known.has(connecting.source)
+      ? connecting.source
+      : connecting.target
+    : previous[0]?.id;
+  if (anchor === undefined) return initialPositions(graph);
+  const result = expandNeighborhood(previous, requests, anchor, {
+    clearance: 70,
+  });
+  return [
+    ...result.nodes,
+    ...result.unsatisfied.map(({ id }, index) => ({
+      id,
+      x: index * 90,
+      y: 200,
+      radius: 32,
+    })),
+  ];
+}
+
 /** Deterministic initial placement; failed placements retain a recoverable node. */
 export function initialPositions(graph: Graph): readonly PositionedNode[] {
   const first = graph.nodes[0];
