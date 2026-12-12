@@ -175,7 +175,7 @@ describe("workspace strip metadata and interaction contract", () => {
           stale: true,
           dirty: false,
         }),
-      ).toBe(`Saved · ${status} · Offline snapshot · Stale`);
+      ).toBe(`${status} · Offline snapshot · Stale · Saved time unknown`);
     }
   });
 });

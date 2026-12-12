@@ -78,7 +78,7 @@ export function moveTab(
 
 export function tabStatus(tab: TabSummary): string {
   return [
-    tab.dirty ? "Unsaved" : "Saved",
+    tab.dirty ? "Unsaved edits" : tab.status === "ready" ? "Saved" : null,
     tab.status === "ready" ? null : tab.status,
     tab.source === "sample"
       ? "Sample"
@@ -87,9 +87,31 @@ export function tabStatus(tab: TabSummary): string {
         : tab.source,
     tab.stale ? "Stale" : null,
     tab.savedAt === null
-      ? null
-      : `Saved ${new Date(tab.savedAt).toISOString()}`,
+      ? "Saved time unknown"
+      : `Last saved ${new Date(tab.savedAt).toISOString()} (device time)`,
   ]
     .filter(Boolean)
     .join(" · ");
+}
+
+export function activeInvestigationStatus(state: TabStripState): string {
+  const tab = state.tabs.find((tab) => tab.key === state.active);
+  if (!tab) return "Workspace unavailable. Open a new workspace.";
+  const action =
+    state.failure === "approval"
+      ? "Explicitly include supported sample filters or clear local filters to save. Live data cannot be saved here."
+      : state.failure === "conflict" || tab.status === "conflict"
+        ? "Save conflict. Keep this tab open to preserve edits; reopen the saved investigation in a new session to compare."
+        : state.failure === "busy"
+          ? "Wait for the current action, then save again."
+          : state.failure || tab.status === "failed"
+            ? "Workspace action failed. Keep this tab open to preserve edits; retry the action when storage is available."
+            : tab.status === "loading"
+              ? "Loading saved investigation. No live read or reconnect."
+              : tab.dirty
+                ? "Save sample to preserve supported changes. Draft text remains in this session only."
+                : tab.stale
+                  ? "Restored snapshot; no live read or reconnect."
+                  : "Saved sample; no live read or reconnect.";
+  return `${tab.name} · ${tabStatus(tab)}. ${action}`;
 }

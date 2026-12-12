@@ -23,6 +23,13 @@ const limit = Schema.Int.check(
 );
 const stateSchema = Schema.Struct({
   version: Schema.Literal(1),
+  savedAt: Schema.optional(
+    Schema.Number.check(
+      Schema.makeFilter<number>(
+        (n) => Number.isSafeInteger(n) && n >= 0 && n <= 8_640_000_000_000_000,
+      ),
+    ),
+  ),
   sourceMode: Schema.Literals(["synthetic", "user-snapshot", "empty"]),
   exploreProjection: Schema.optional(
     Schema.Struct({

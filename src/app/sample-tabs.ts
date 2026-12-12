@@ -79,7 +79,7 @@ export function createSampleTabs(
   let initialized = false;
   let initialization: Promise<void> | undefined;
   let catalogLoaded = false;
-  let failure: TabFailure["kind"] | null = null;
+  const failures = new Map<string, TabFailure["kind"] | null>();
   const identities = new Map<string, string>();
   const hydrated = new Set<string>();
   function touch(key = active) {
@@ -146,6 +146,8 @@ export function createSampleTabs(
     active = key;
     if (!open.includes(key)) open.push(key);
     current(key).name = tab.name;
+    if (tab.status === "failed" || tab.status === "conflict")
+      failures.set(key, state.failure ?? "unavailable");
     if (!tab.restored || tab.status !== "ready" || hydrated.has(key)) return;
     hydrated.add(key);
     const session = current(key);
@@ -337,12 +339,15 @@ export function createSampleTabs(
     async initialize() {
       if (initialization) return initialization;
       initialization = (async () => {
+        const owner = active;
         try {
           const p = attach();
           const token = generation;
           const edit = edits;
           await p.initialize();
           initialized = catalogLoaded;
+          if (!initialized)
+            failures.set(owner, p.getState().failure ?? "unavailable");
           if (token === generation && edit === edits) adopt();
           else {
             // A late initialization can have a different controller active tab.
@@ -354,12 +359,14 @@ export function createSampleTabs(
             await p.activate(identity(active));
           }
         } catch {
-          failure = "unavailable";
+          failures.set(owner, "unavailable");
         }
       })();
       return initialization;
     },
     async save(options: { includeFilters?: boolean } = {}) {
+      const owner = active;
+      let failure: TabFailure["kind"] | null = null;
       try {
         const session = current();
         // Refuse before create, save or layout writes. Never silently drop filters.
@@ -434,6 +441,8 @@ export function createSampleTabs(
         }
       } catch (error) {
         failure = error instanceof TabFailure ? error.kind : "unavailable";
+      } finally {
+        failures.set(owner, failure);
       }
     },
     current,
@@ -595,7 +604,7 @@ export function createSampleTabs(
           ...state,
           active,
           open: [...open],
-          failure: failure ?? state.failure,
+          failure: failures.get(active) ?? null,
           tabs: [...sessions.values()].map((session) => {
             const tab = state.tabs.find(
               (tab) => tab.key === identities.get(session.key),

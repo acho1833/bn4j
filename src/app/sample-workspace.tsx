@@ -15,6 +15,7 @@ import { scopeIdentity, type WorkspaceRequest } from "../graph/query/workspace";
 import { InvestigationScene } from "../graph/view/workspace-scene";
 import { syntheticOperations } from "../graph/workspaces/client";
 import { WorkspaceTabStrip } from "../graph/workspaces/tab-strip";
+import { activeInvestigationStatus } from "../graph/workspaces/tab-strip-state";
 import type { AppRouter } from "../server/router";
 import { createSampleTabs } from "./sample-tabs";
 import "../graph/view/workspace.css";
@@ -56,7 +57,7 @@ export function SampleWorkspace({ sample }: { sample: Graph }) {
     <main className="workspace" data-theme={theme}>
       <WorkspaceTabStrip
         controller={tabs.controller}
-        state={tabState}
+        state={{ ...tabState, failure: null }}
         onRefresh={refresh}
         panelId="active-investigation"
       />
@@ -70,7 +71,8 @@ export function SampleWorkspace({ sample }: { sample: Graph }) {
         placements and selection in unencrypted local workspace storage. Drafts
         and favorites are never included. Live data cannot be saved here. Only
         the last active saved sample restores; no live query runs on open. Saved
-        time is unknown after reload; restored samples are marked stale.
+        time uses this device's clock and survives reload for new saves; older
+        saves have unknown time. Restored samples are marked stale.
       </p>
       <Button
         onClick={() => {
@@ -100,14 +102,13 @@ export function SampleWorkspace({ sample }: { sample: Graph }) {
       >
         Clear local filters
       </Button>
-      {tabState.failure === "approval" && (
-        <p role="status">
-          Workspace action refused. Only the approved sample with default local
-          filters can be saved by default. Explicitly include supported sample
-          filters or clear local filters to save; existing records and drafts
-          are preserved.
-        </p>
-      )}
+      <p
+        role="status"
+        aria-label="Active investigation status"
+        aria-live="polite"
+      >
+        {activeInvestigationStatus(tabState)}
+      </p>
       <section
         id="active-investigation"
         aria-label={`Active workspace: ${tabs.current().name}`}

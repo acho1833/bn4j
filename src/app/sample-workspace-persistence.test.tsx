@@ -10,6 +10,7 @@ import type {
   Workspace,
   WorkspaceOperations,
 } from "../graph/workspaces/model";
+import { activeInvestigationStatus } from "../graph/workspaces/tab-strip-state";
 import type { AppRouter } from "../server/router";
 import type { createSampleTabs } from "./sample-tabs";
 import { SampleWorkspace } from "./sample-workspace";
@@ -172,81 +173,99 @@ function fixture(initial: Workspace[] = []) {
 }
 
 it("saves two named samples through the actual proxy and restores only active state into real Explore", async () => {
-  const f = fixture();
-  const tabs = await f.tabs();
-  expect(tabs.current().name).toBe("Explore");
-  await tabs.initialize();
-  expect(f.calls.map((c) => c.path)).toEqual(["workspaces.list"]);
-  const a = tabs.current().key;
-  tabs.controller.edit(a, { name: "Saved A" });
-  const scene = tabs.scene(a, "sample").sceneState;
-  scene.onChange({
-    scope: scene.scope,
-    camera: { x: 12, y: 34, scale: 2 },
-    positions: [{ id: "Ada", x: 71, y: 72, pinned: true }],
-  });
-  tabs.updateView(a, {
-    ...tabs.current().view,
-    selection: { kind: "node", id: "Grace" },
-  });
-  const draft = tabs.draft(a, "sample");
-  draft.onChange({
-    context: draft.context,
-    text: "sensitive literal must stay in memory",
-  });
-  await tabs.save();
-  expect(tabs.summary().failure).toBeNull();
-  expect(tabs.summary().tabs.find((tab) => tab.key === a)?.dirty).toBe(false);
-  const b = tabs.controller.create();
-  tabs.controller.edit(b, { name: "Saved B" });
-  expect(tabs.scene(b, "sample").sceneState.initialState).toBeUndefined();
-  await tabs.save();
-  await tabs.controller.activate(a);
-  tabs.controller.close(b);
-  expect(tabs.summary().tabs.find((tab) => tab.key === b)?.dirty).toBe(false);
-  await tabs.save();
-  expect(f.rows.size).toBe(2);
-  expect(JSON.stringify(f.writes())).not.toContain("sensitive literal");
-  const before = f.calls.length;
-  const reloaded = await f.tabs();
-  await reloaded.initialize();
-  expect(f.calls.slice(before).map((c) => c.path)).toEqual([
-    "workspaces.list",
-    "workspaces.load",
-  ]);
-  expect(reloaded.current()).toMatchObject({
-    name: "Saved A",
-    sample: graph,
-    view: { mode: "sample", selection: { kind: "node", id: "Grace" } },
-  });
-  expect(
-    reloaded.scene(reloaded.current().key, "sample").sceneState.initialState,
-  ).toMatchObject({
-    camera: { x: 12, y: 34, scale: 2 },
-    positions: expect.arrayContaining([
-      { id: "Ada", x: 71, y: 72, pinned: true },
-    ]),
-  });
-  expect(reloaded.summary().closed.some((tab) => tab.name === "Saved B")).toBe(
-    true,
-  );
-  expect(
-    reloaded.summary().tabs.find((tab) => tab.key === reloaded.current().key),
-  ).toMatchObject({ dirty: false, stale: true, savedAt: null });
-  harness.tabs = reloaded;
+  const clock = vi.spyOn(Date, "now").mockReturnValue(1_800_000_000_000);
   try {
-    const html = renderToStaticMarkup(<SampleWorkspace sample={graph} />);
-    expect(html).toContain("Active workspace: Saved A");
-    expect(html).toContain("Save sample");
-    expect(html).toContain("Clear local filters");
-    expect(html).toContain("Persistence scene consumer");
-    expect(html).toContain("Filters are session-only");
+    const f = fixture();
+    const tabs = await f.tabs();
+    expect(tabs.current().name).toBe("Explore");
+    await tabs.initialize();
+    expect(f.calls.map((c) => c.path)).toEqual(["workspaces.list"]);
+    const a = tabs.current().key;
+    tabs.controller.edit(a, { name: "Saved A" });
+    const scene = tabs.scene(a, "sample").sceneState;
+    scene.onChange({
+      scope: scene.scope,
+      camera: { x: 12, y: 34, scale: 2 },
+      positions: [{ id: "Ada", x: 71, y: 72, pinned: true }],
+    });
+    tabs.updateView(a, {
+      ...tabs.current().view,
+      selection: { kind: "node", id: "Grace" },
+    });
+    const draft = tabs.draft(a, "sample");
+    draft.onChange({
+      context: draft.context,
+      text: "sensitive literal must stay in memory",
+    });
+    await tabs.save();
+    expect(tabs.summary().failure).toBeNull();
+    expect([...f.rows.values()][0].state).toMatchObject({
+      savedAt: 1_800_000_000_000,
+    });
+    expect(tabs.summary().tabs.find((tab) => tab.key === a)?.dirty).toBe(false);
+    const b = tabs.controller.create();
+    clock.mockReturnValue(1_800_000_060_000);
+    tabs.controller.edit(b, { name: "Saved B" });
+    expect(tabs.scene(b, "sample").sceneState.initialState).toBeUndefined();
+    await tabs.save();
+    expect(tabs.summary().tabs.find((tab) => tab.key === b)?.savedAt).toBe(
+      1_800_000_060_000,
+    );
+    await tabs.controller.activate(a);
+    expect(tabs.summary().tabs.find((tab) => tab.key === a)?.savedAt).toBe(
+      1_800_000_000_000,
+    );
+    clock.mockReturnValue(1_800_000_000_000);
+    tabs.controller.close(b);
+    expect(tabs.summary().tabs.find((tab) => tab.key === b)?.dirty).toBe(false);
+    await tabs.save();
+    expect(f.rows.size).toBe(2);
+    expect(JSON.stringify(f.writes())).not.toContain("sensitive literal");
+    const before = f.calls.length;
+    const reloaded = await f.tabs();
+    await reloaded.initialize();
+    expect(f.calls.slice(before).map((c) => c.path)).toEqual([
+      "workspaces.list",
+      "workspaces.load",
+    ]);
+    expect(reloaded.current()).toMatchObject({
+      name: "Saved A",
+      sample: graph,
+      view: { mode: "sample", selection: { kind: "node", id: "Grace" } },
+    });
+    expect(
+      reloaded.scene(reloaded.current().key, "sample").sceneState.initialState,
+    ).toMatchObject({
+      camera: { x: 12, y: 34, scale: 2 },
+      positions: expect.arrayContaining([
+        { id: "Ada", x: 71, y: 72, pinned: true },
+      ]),
+    });
+    expect(
+      reloaded.summary().closed.some((tab) => tab.name === "Saved B"),
+    ).toBe(true);
+    expect(
+      reloaded.summary().tabs.find((tab) => tab.key === reloaded.current().key),
+    ).toMatchObject({ dirty: false, stale: true, savedAt: 1_800_000_000_000 });
+    harness.tabs = reloaded;
+    try {
+      const html = renderToStaticMarkup(<SampleWorkspace sample={graph} />);
+      expect(html).toContain("Active workspace: Saved A");
+      expect(html).toContain("Save sample");
+      expect(html).toContain("Clear local filters");
+      expect(html).toContain("Persistence scene consumer");
+      expect(html).toContain("Filters are session-only");
+      expect(html).toContain('aria-label="Active investigation status"');
+      expect(html).toContain("2027-01-15T08:00:00.000Z");
+    } finally {
+      harness.tabs = null;
+    }
+    expect(f.calls.every((call) => call.path.startsWith("workspaces."))).toBe(
+      true,
+    );
   } finally {
-    harness.tabs = null;
+    clock.mockRestore();
   }
-  expect(f.calls.every((call) => call.path.startsWith("workspaces."))).toBe(
-    true,
-  );
 });
 
 it("refuses local filters before any write and permits explicit clear then default-filter round-trip", async () => {
@@ -394,6 +413,11 @@ it("retains explicit projection edits and saved records after a real proxy confl
   );
   await tabs.save({ includeFilters: true });
   expect(tabs.summary().failure).toBe("conflict");
+  expect(tabs.summary().tabs.find((tab) => tab.key === key)?.savedAt).toBe(
+    before[0][1].state.savedAt,
+  );
+  expect(activeInvestigationStatus(tabs.summary())).toContain("Save conflict");
+  expect(activeInvestigationStatus(tabs.summary())).toContain("Unsaved edits");
   expect(tabs.summary().tabs.find((tab) => tab.key === key)?.dirty).toBe(true);
   expect(tabs.filter(key, "sample").filter).toEqual({
     sourceId: "Grace",
@@ -585,7 +609,104 @@ it("treats the initial scene emission as a baseline and restores the approved ac
   });
   await tabs.initialize();
   expect(tabs.current().name).toBe("approved");
+  expect(
+    tabs.summary().tabs.find((tab) => tab.key === tabs.current().key)?.savedAt,
+  ).toBeNull();
+  expect(activeInvestigationStatus(tabs.summary())).toContain(
+    "Saved time unknown",
+  );
   expect(f.writes()).toEqual([]);
+});
+
+it("preserves last saved time and stale status after dirty edits and a failed save", async () => {
+  const row = {
+    ...stored("saved"),
+    state: { ...sampleState(graph), savedAt: 1_700_000_000_000 },
+  };
+  const f = fixture([row]);
+  const tabs = await f.tabs();
+  await tabs.initialize();
+  const key = tabs.current().key;
+  const expired = tabs.filter(key, "sample");
+  tabs.controller.edit(key, { name: "Unsaved name" });
+  expect(activeInvestigationStatus(tabs.summary())).toContain("Unsaved edits");
+  expect(activeInvestigationStatus(tabs.summary())).toContain("Stale");
+  f.overrides.set("workspaces.save", () => {
+    throw new Error("offline");
+  });
+  await tabs.save();
+  expect(tabs.summary().tabs.find((tab) => tab.key === key)).toMatchObject({
+    savedAt: 1_700_000_000_000,
+    dirty: true,
+    stale: true,
+    status: "failed",
+  });
+  expect(activeInvestigationStatus(tabs.summary())).toContain(
+    "retry the action",
+  );
+  expect(f.rows.get(row.id)).toEqual(row);
+  const other = tabs.controller.create();
+  expired.onFilterChange({ sourceId: "Ada" });
+  expect(tabs.summary().failure).toBeNull();
+  expect(
+    tabs.summary().tabs.find((tab) => tab.key === other)?.savedAt,
+  ).toBeNull();
+  expect(tabs.filter(other, "sample").filter).toEqual({});
+  await tabs.controller.activate(key);
+  expect(tabs.summary().failure).toBe("unavailable");
+});
+
+it("shows catalog failure on the affected investigation without issuing writes", async () => {
+  const f = fixture();
+  f.overrides.set("workspaces.list", () => {
+    throw new Error("offline");
+  });
+  const tabs = await f.tabs();
+  await tabs.initialize();
+  expect(tabs.summary().failure).toBe("unavailable");
+  expect(activeInvestigationStatus(tabs.summary())).toContain(
+    "retry the action",
+  );
+  expect(f.writes()).toEqual([]);
+});
+
+it("attributes late save acknowledgements to their real tab and keeps later edits unsaved", async () => {
+  const f = fixture();
+  const tabs = await f.tabs();
+  await tabs.initialize();
+  const a = tabs.current().key;
+  const response = deferred<unknown>();
+  const started = deferred<Parameters<WorkspaceOperations["save"]>[0]>();
+  f.overrides.set("workspaces.save", (input) => {
+    started.resolve(input as Parameters<WorkspaceOperations["save"]>[0]);
+    return response.promise;
+  });
+  const saving = tabs.save();
+  const request = await started.promise;
+  const b = tabs.controller.create();
+  await tabs.controller.activate(a);
+  tabs.controller.edit(a, { name: "Later edit" });
+  await tabs.controller.activate(b);
+  response.resolve({
+    id: request.id,
+    name: request.name,
+    revision: request.expectedRevision + 1,
+    state: request.state,
+  });
+  await saving;
+  expect(tabs.current().key).toBe(b);
+  expect(tabs.summary().tabs.find((tab) => tab.key === b)).toMatchObject({
+    dirty: true,
+    savedAt: null,
+  });
+  expect(tabs.summary().tabs.find((tab) => tab.key === a)).toMatchObject({
+    name: "Later edit",
+    dirty: true,
+    savedAt: (request.state as { savedAt?: number }).savedAt,
+  });
+  expect(f.calls.some((call) => call.path === "workspaces.setLayout")).toBe(
+    false,
+  );
 });
 
 it.each(["live", "mixed", "filter", "malformed", "stale"])(

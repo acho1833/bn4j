@@ -132,6 +132,7 @@ export function createWorkspaceController(
       name: loaded.name,
       revision: loaded.revision,
       state: loaded.state,
+      savedAt: loaded.state.savedAt ?? null,
       restored: true,
       source:
         loaded.state.sourceMode === "synthetic"
@@ -313,6 +314,10 @@ export function createWorkspaceController(
       }
       const state = decodeState({
         ...before.state,
+        ...(before.source === "sample" &&
+        before.state.sourceMode === "synthetic"
+          ? { savedAt: now() }
+          : {}),
         sourceMode:
           before.source === "live" ? "user-snapshot" : before.state.sourceMode,
       });
@@ -361,7 +366,8 @@ export function createWorkspaceController(
         put({
           ...latest,
           revision: result.revision,
-          savedAt: now(),
+          savedAt:
+            before.source === "sample" ? (result.state.savedAt ?? null) : now(),
           dirty: latest.edit !== before.edit,
           stale: latest.source === "live" ? false : latest.stale,
           status: "ready",
