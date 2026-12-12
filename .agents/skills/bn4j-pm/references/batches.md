@@ -8,6 +8,8 @@ Correct once, investigate patterns twice, prevent structurally on third recurren
 
 ## Execution
 
+For visual tickets request a labeled mockup when useful and a sample-data completion screenshot with tested revision and viewport. No videos; keep media out of product commits. Separate browser verification from permanent coverage: prefer focused Vitest, existing browser checks or a one-off capture. Add Playwright sparingly for consequential browser-only behavior or regressions lower-level checks cannot catch. Preserve required checks, risk-driven independent QA and defect policy.
+
 In Git Bash change to /c/Users/kchoj/workspace/bn4j and source flow/env.sh. Read status on every wake. The owner selected Astra High for PM oversight. Only the BN4J PM Home chat starts the batch, after explicit authorization. Use pnpm bn4j backlog and bash flow/github.sh issue view NUMBER. No new work during a hold. On pause or stop preserve progress and return. The local monitor sends recovery or deadline notifications while alive.
 
 For each assignment save a small local JSON file under Git's common directory. Supply issue (positive number), role (dev, qa or expert), size (XS, S, M or L), objective, criteria (the exact text under ## Acceptance criteria), scope, context, verify, model (gpt-6.1-sol), effort (medium or low). Run pnpm bn4j dispatch FILE from main. The command claims the issue, records ownership and starts a supervised Orca child. Pair independent dispatch calls in one batch and await both receipts. Never launch outside Flow. Use Orca worker-show and worker-read to investigate, and orchestration send only to steer an existing active dispatch. Wait for native events.
