@@ -8,6 +8,8 @@ Correct once, investigate patterns twice, prevent structurally on third recurren
 
 ## Execution
 
+Use the shared [heavy verification and fixture readiness procedure](heavy-verification.md) for the measured three-phase trial, including PM builds. It also documents dependency-free status preflight before a known pnpm bootstrap; dispatch still uses pnpm from main.
+
 For visual tickets request a labeled mockup when useful and a sample-data completion screenshot with tested revision and viewport. No videos; keep media out of product commits. Separate browser verification from permanent coverage: prefer focused Vitest, existing browser checks or a one-off capture. Add Playwright sparingly for consequential browser-only behavior or regressions lower-level checks cannot catch. Preserve required checks, risk-driven independent QA and defect policy.
 
 In Git Bash change to /c/Users/kchoj/workspace/bn4j and source flow/env.sh. Read status on every wake. The owner selected Astra High for PM oversight. Only the BN4J PM Home chat starts the batch, after explicit authorization. Use pnpm bn4j backlog and bash flow/github.sh issue view NUMBER. No new work during a hold. On pause or stop preserve progress and return. The local monitor sends recovery or deadline notifications while alive.
