@@ -223,7 +223,7 @@ export function createLiveQuery(client: ReadClient) {
         return Promise.resolve();
       const input = { ...scope, limit, cursor: cursors.get(key) ?? null };
       return run(
-        `neighborhood:${key}`,
+        `neighborhood:${key}:${limit}`,
         "neighborhood",
         (signal) => client.neighborhood.query(input, { signal }),
         signal,

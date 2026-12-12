@@ -148,6 +148,72 @@ describe("live query boundary", () => {
     await tick();
     expect(query.getState().graph.nodes).toHaveLength(2);
   });
+  it("reproduces QA38: identical first-page requests share work, changed limit supersedes", async () => {
+    const { query, initial, neighborhood } = harness();
+    initial.mockResolvedValueOnce(page());
+    await query.initial({ limit: 1 });
+    const stale = deferred<ReadPage>();
+    neighborhood
+      .mockReturnValueOnce(stale.promise)
+      .mockResolvedValueOnce(page(["a", "new"]));
+    const first = query.neighborhood(scope, 1);
+    await tick();
+    expect(query.neighborhood(scope, 1)).toBe(first);
+    const changed = query.neighborhood(scope, 500);
+    expect(changed).not.toBe(first);
+    await changed;
+    expect(neighborhood.mock.calls[0][1]?.signal?.aborted).toBe(true);
+    expect(neighborhood.mock.calls[1][0]).toEqual({
+      ...scope,
+      limit: 500,
+      cursor: null,
+    });
+    stale.resolve(page(["stale"]));
+    await first;
+    await tick();
+    expect(query.getState().graph.nodes.map((n) => n.id)).toEqual(["a", "new"]);
+  });
+  it("supersedes changed limits without resetting the cursor or accepting stale completion", async () => {
+    const { query, initial, neighborhood } = harness();
+    initial.mockResolvedValueOnce(page());
+    await query.initial({ limit: 2 });
+    neighborhood.mockResolvedValueOnce(page(["a"], "next"));
+    await query.neighborhood(scope, 2);
+    const stale = deferred<ReadPage>();
+    const newer = deferred<ReadPage>();
+    neighborhood
+      .mockReturnValueOnce(stale.promise)
+      .mockReturnValueOnce(newer.promise);
+    const first = query.neighborhood(scope, 1);
+    await tick();
+    expect(query.neighborhood(scope, 1)).toBe(first);
+    const changed = query.neighborhood(scope, 500);
+    expect(changed).not.toBe(first);
+    await tick();
+    expect(neighborhood.mock.calls[1][1]?.signal?.aborted).toBe(true);
+    expect(neighborhood.mock.calls[2][0]).toEqual({
+      ...scope,
+      limit: 500,
+      cursor: "next",
+    });
+    newer.resolve(page(["a", "new"], "after-new"));
+    await changed;
+    const accepted = query.getState();
+    stale.resolve(page(["stale"]));
+    await first;
+    await tick();
+    expect(query.getState()).toBe(accepted);
+    neighborhood.mockRejectedValueOnce(new Error("read failed"));
+    await query.neighborhood(scope, 3);
+    neighborhood.mockResolvedValueOnce(page(["a", "new"]));
+    await query.neighborhood(scope, 4);
+    expect(
+      neighborhood.mock.calls.slice(3).map(([input]) => input.cursor),
+    ).toEqual(["after-new", "after-new"]);
+    expect(query.getState().result?.exhausted).toBe(true);
+    await query.neighborhood(scope, 5);
+    expect(neighborhood).toHaveBeenCalledTimes(5);
+  });
   it("invalidates pagination on filter change and ignores old filter response", async () => {
     const { query, initial, neighborhood } = harness();
     initial.mockResolvedValueOnce(page());
@@ -230,7 +296,8 @@ describe("live query boundary", () => {
       [];
     const transport = vi.fn<typeof fetch>(async (input, init) => {
       requests.push({ url: String(input), signal: init?.signal });
-      return new Response(JSON.stringify({ result: { data: page() } }), {
+      const data = requests.length === 2 ? page(["a"], "next") : page();
+      return new Response(JSON.stringify({ result: { data } }), {
         headers: { "content-type": "application/json" },
       });
     });
@@ -259,10 +326,14 @@ describe("live query boundary", () => {
           requests.push({ url: String(_input), signal: init?.signal });
         }),
     );
-    const loading = query.initial({ limit: 2 });
+    const loading = query.neighborhood(scope, 1);
     await vi.waitFor(() => expect(requests).toHaveLength(3));
-    query.cancel();
+    const changed = query.neighborhood(scope, 500);
+    await changed;
     await loading;
     expect(requests[2].signal?.aborted).toBe(true);
+    expect(
+      JSON.parse(new URL(requests[3].url).searchParams.get("input") ?? ""),
+    ).toEqual({ ...scope, limit: 500, cursor: "next" });
   });
 });

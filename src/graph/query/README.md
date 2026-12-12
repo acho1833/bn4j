@@ -20,7 +20,11 @@ const live = createLiveQuery(client);
 await live.initial({ limit: 100 }); // explicit user action after switching mode
 const graph: Graph = live.getState().graph;
 if (graph.nodes[0]) {
-  const scope = { nodeId: graph.nodes[0].id, direction: "both", relationshipType: null } as const;
+  const scope = {
+    nodeId: graph.nodes[0].id,
+    direction: "both",
+    relationshipType: null,
+  } as const;
   live.setScope(scope); // call immediately on direction/type/source changes
   await live.neighborhood(scope, 100); // another explicit user action
 }
@@ -30,11 +34,18 @@ live.cancel(); // also call on unmount; optional AbortSignal accepted by both re
 Read `getState()` immediately after starting a call for loading, and after awaiting
 it for completion. Calls resolve with state carrying sanitized `read`, `merge` or
 `validation` or `decode` errors; raw transport errors are never exposed. Cancel invalidates
-responses even if transport ignores abort. Repeated in-flight calls share work;
-new calls supersede older calls. No automatic retries or refetches occur.
+responses even if transport ignores abort. Identical in-flight requests share work;
+changed requests, including limit changes, supersede older calls. Changing only the
+limit preserves the scope's cursor. No automatic retries or refetches occur.
 
 Successful initial reads replace the live graph, including empty success. Failed
 or cancelled reads and merges retain graph identity and last successful result.
+Scope changes also retain that result without issuing a read. The retained result
+describes the last successful request, which may differ from the current selection
+or pending request. It has no structured scope/request identity: the UI must retain
+that provenance alongside it and must not use retained `exhausted` or
+`noNewNeighbors` flags to disable reads for a newly selected scope. Cancellation
+and failure statuses do not turn retained result metadata into a new result.
 `result.empty`, `noNewNeighbors`, `partial`, and `exhausted` are separate facts.
 Initial partial reads have no continuation cursor in the existing server contract;
 the UI must display that truncation. Neighborhood cursors advance only on successful
