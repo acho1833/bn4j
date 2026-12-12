@@ -1,0 +1,30 @@
+# Only production build inputs enter the context. Re-include directories first.
+**
+!Dockerfile
+!.dockerignore
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!tsconfig.json
+!postcss.config.mjs
+!src/
+!src/**
+# Never admit secrets, development state or tests through the source allowlist.
+**/.git
+**/.env*
+**/.npmrc
+**/.pnpmfile.*
+**/*credential*
+**/*secret*
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+**/node_modules
+**/.next
+**/test-results
+**/playwright-report
+**/coverage
+**/*.test.*
+**/*.spec.*
+**/*.md

@@ -1,0 +1,21 @@
+name: bn4j-preview
+services:
+  workspace:
+    image: ${PREVIEW_IMAGE:-bn4j-preview:local}
+    pull_policy: never
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        PREVIEW_REVISION: ${PREVIEW_REVISION:-unknown}
+    ports:
+      - "127.0.0.1:${PREVIEW_PORT:-3177}:3000"
+    init: true
+    cpus: 1.0
+    mem_limit: 1g
+    pids_limit: 128
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    restart: unless-stopped
