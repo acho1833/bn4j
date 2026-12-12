@@ -88,7 +88,7 @@
   border-top: 1px solid var(--line);
 }
 .scene-help {
-  color: var(--muted-foreground);
+  color: var(--foreground);
 }
 .scene-answer {
   color: var(--foreground);
@@ -147,7 +147,13 @@
     max-height: 420px;
   }
   .brand-divider {
-    display: none;
+    display: block;
+  }
+  .brand {
+    gap: 8px;
+  }
+  .topbar {
+    gap: 12px;
   }
   .query-counts {
     gap: 10px;

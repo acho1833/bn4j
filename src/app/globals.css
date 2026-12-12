@@ -242,7 +242,7 @@ a:focus-visible {
 }
 .breadcrumb {
   font-size: 11px;
-  color: var(--muted-foreground);
+  color: var(--foreground);
   margin-bottom: 18px;
 }
 .breadcrumb span {
@@ -261,14 +261,14 @@ h1 {
 }
 .workspace-intro p {
   font-size: 13px;
-  color: var(--muted-foreground);
+  color: var(--foreground);
   margin: 12px 0 0;
   line-height: 1.6;
 }
 .workspace-number {
   font-size: 34px;
   font-weight: 300;
-  color: var(--muted-foreground);
+  color: var(--foreground);
   white-space: nowrap;
 }
 .workspace-number span {
@@ -305,7 +305,7 @@ h1 {
   display: flex;
   gap: 18px;
   font-size: 12px;
-  color: var(--muted-foreground);
+  color: var(--foreground);
 }
 .query-counts strong {
   color: var(--ink);
@@ -338,7 +338,7 @@ h1 {
   padding: 21px 19px 18px;
 }
 .eyebrow {
-  color: var(--muted-foreground);
+  color: var(--foreground);
   font-size: 9px;
   display: block;
   margin-bottom: 10px;
@@ -350,7 +350,7 @@ h2 {
   letter-spacing: -0.4px;
 }
 .muted {
-  color: var(--muted-foreground);
+  color: var(--foreground);
   font-size: 11px;
 }
 h2 .muted {
@@ -363,11 +363,11 @@ h2 .muted {
   border-radius: 4px;
   padding: 4px 6px;
   white-space: nowrap;
-  color: var(--muted-foreground);
+  color: var(--foreground);
 }
 .list-help {
   font-size: 10px;
-  color: var(--muted-foreground);
+  color: var(--foreground);
   padding: 0 19px 15px;
   margin: 0;
   border-bottom: 1px solid var(--line);
@@ -435,7 +435,7 @@ h2 .muted {
 .entity-id,
 .edge-direction {
   font-size: 10px;
-  color: var(--muted-foreground);
+  color: var(--foreground);
   overflow-wrap: anywhere;
   line-height: 1.5;
 }
@@ -482,14 +482,14 @@ code {
   font-family: var(--font-mono);
 }
 .row-chevron {
-  color: var(--muted-foreground);
+  color: var(--foreground);
   margin-left: auto;
 }
 .list-footer,
 .canvas-footer {
   padding: 14px 18px;
   font-size: 10px;
-  color: var(--muted-foreground);
+  color: var(--foreground);
   border-top: 1px solid var(--line);
 }
 .graph-panel {
@@ -502,7 +502,7 @@ code {
 }
 .status-pill {
   font-size: 9px;
-  color: var(--muted-foreground);
+  color: var(--foreground);
   display: flex;
   align-items: center;
   gap: 6px;
@@ -548,7 +548,7 @@ code {
   margin: 0 0 12px;
 }
 .canvas-empty p {
-  color: var(--muted-foreground);
+  color: var(--foreground);
   font-size: 12px;
   line-height: 1.8;
   margin: 0 0 24px;
@@ -587,7 +587,7 @@ code {
 }
 h4 {
   font-size: 10px;
-  color: var(--muted-foreground);
+  color: var(--foreground);
   font-weight: 600;
   margin: 22px 0 12px;
 }
@@ -634,7 +634,7 @@ h4 {
 }
 .value-type {
   display: block;
-  color: var(--muted-foreground);
+  color: var(--foreground);
   font-size: 9px;
   margin-top: 7px;
 }
@@ -678,7 +678,7 @@ h4 {
 }
 .empty-list p {
   font-size: 12px;
-  color: var(--muted-foreground);
+  color: var(--foreground);
   line-height: 1.7;
 }
 .workspace-footer {
@@ -686,7 +686,7 @@ h4 {
   justify-content: space-between;
   gap: 16px;
   padding: 24px 0;
-  color: var(--muted-foreground);
+  color: var(--foreground);
   font-size: 10px;
 }
 @media (min-width: 1600px) {
