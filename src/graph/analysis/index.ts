@@ -1,5 +1,13 @@
 import type { Graph } from "../model";
 
+export {
+  rankSimilarNeighbors,
+  type SharedNeighbor,
+  type SimilarityMatch,
+  type SimilarityOptions,
+  type SimilarityResult,
+} from "./similarity";
+
 export type Direction = "incoming" | "outgoing" | "either";
 export interface TraversalOptions {
   readonly direction?: Direction;
