@@ -14,22 +14,24 @@ export function createWorkspaceQuery(client: ReadClient) {
   let pageScope: string | null = null;
   let currentScope: string | null = null;
   let generation = 0;
+  function setScope(scope: NeighborhoodScope | null) {
+    const key = scope ? scopeIdentity(scope) : null;
+    if (key !== currentScope) {
+      generation++;
+      pageScope = null;
+      currentScope = key;
+      live.setScope(scope);
+    }
+  }
   return {
     getState: () => ({ ...live.getState(), request, successful, pageScope }),
-    setScope(scope: NeighborhoodScope | null) {
-      const key = scope ? scopeIdentity(scope) : null;
-      if (key !== currentScope) {
-        generation++;
-        pageScope = null;
-        currentScope = key;
-        live.setScope(scope);
-      }
-    },
+    setScope,
     cancel() {
       generation++;
       live.cancel();
     },
     async run(next: WorkspaceRequest) {
+      if (next.operation === "neighborhood") setScope(next.scope);
       const token = ++generation;
       request = next;
       const prior = live.getState().result;
