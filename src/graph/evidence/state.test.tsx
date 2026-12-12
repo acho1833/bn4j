@@ -37,6 +37,8 @@ vi.mock("react", async (original) => ({
   },
   useId: () => "evidence-test",
   useMemo: (create: () => unknown) => create(),
+  useCallback: (callback: unknown) => callback,
+  useContext: () => null,
   useEffect: () => {},
   useLayoutEffect: () => {},
 }));

@@ -10,6 +10,10 @@ import {
   type Viewport,
   zoomAt,
 } from "../geometry";
+import {
+  comparisonHighlights,
+  useWorkspaceComparison,
+} from "../inspector/comparison-workspace";
 import type { EntitySelection } from "../inspector/selection";
 import type { Graph } from "../model";
 import { paintScene } from "./canvas";
@@ -37,11 +41,32 @@ export function WorkspaceScene({
   const evidenceGraph = useEvidenceGraph();
   const graph = evidenceGraph ?? loadedGraph;
   const [positions, setNodes] = useState(() => initialPositions(loadedGraph));
+  const comparison = useWorkspaceComparison();
   const nodes = useMemo(() => {
     const visibleIds = new Set(graph.nodes.map((node) => node.id));
     return positions.filter((node) => visibleIds.has(node.id));
   }, [graph, positions]);
   const [camera, setCamera] = useState<Viewport>({ x: 270, y: 260, scale: 1 });
+  const cameraRef = useRef(camera);
+  cameraRef.current = camera;
+  const savedCamera = useRef<Viewport | null>(null);
+  const registerView = comparison?.registerView;
+  useEffect(
+    () =>
+      registerView?.({
+        capture: () => {
+          savedCamera.current = { ...cameraRef.current };
+        },
+        restore: () => {
+          if (savedCamera.current) setCamera(savedCamera.current);
+          savedCamera.current = null;
+        },
+      }),
+    [registerView],
+  );
+  const evidence = comparison?.evidence ?? null;
+  const aId = comparison?.aId ?? null;
+  const bId = comparison?.bId ?? null;
   const [size, setSize] = useState({ width: 600, height: 500 });
   const [failure, setFailure] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -140,11 +165,74 @@ export function WorkspaceScene({
         edges: [color("--chart-1"), color("--chart-2")],
         font: style.fontFamily,
       });
+      const highlights = comparisonHighlights(evidence);
+      if (aId !== null || bId !== null) {
+        context.save();
+        context.translate(camera.x, camera.y);
+        context.scale(camera.scale, camera.scale);
+        const colors = {
+          Shared: color("--chart-1"),
+          "A only": color("--chart-2"),
+          "B only": color("--chart-3"),
+        };
+        context.lineWidth = 3 / camera.scale;
+        context.setLineDash([6 / camera.scale, 4 / camera.scale]);
+        for (const path of paths) {
+          const group = highlights.relationships.get(path.id);
+          if (!group) continue;
+          context.strokeStyle = colors[group];
+          context.beginPath();
+          path.points.forEach((point, index) => {
+            index
+              ? context.lineTo(point.x, point.y)
+              : context.moveTo(point.x, point.y);
+          });
+          context.stroke();
+        }
+        for (const node of nodes) {
+          const group = highlights.nodes.get(node.id);
+          const slots = [
+            node.id === aId ? "A" : "",
+            node.id === bId ? "B" : "",
+          ].filter(Boolean);
+          if (!group && !slots.length) continue;
+          context.strokeStyle = group ? colors[group] : color("--ring");
+          context.beginPath();
+          context.arc(
+            node.x,
+            node.y,
+            node.radius + 6 / camera.scale,
+            0,
+            Math.PI * 2,
+          );
+          context.stroke();
+          context.fillStyle = color("--ink");
+          context.font = `${12 / camera.scale}px ${style.fontFamily}`;
+          context.fillText(
+            [...slots, ...(group ? [group] : [])].join(" · "),
+            node.x,
+            node.y - node.radius - 12 / camera.scale,
+          );
+        }
+        context.restore();
+      }
       setFailure(false);
     } catch {
       setFailure(true);
     }
-  }, [graph, nodes, camera, selection, size, theme, attempt]);
+  }, [
+    graph,
+    nodes,
+    camera,
+    selection,
+    size,
+    theme,
+    attempt,
+    evidence,
+    paths,
+    aId,
+    bId,
+  ]);
 
   function fitGraph() {
     const all = [
@@ -373,6 +461,33 @@ export function WorkspaceScene({
         arrows move selected node · P pins
       </p>
       <fieldset className="scene-toolbar" aria-label="Selected node controls">
+        {comparison && (
+          <>
+            <Button
+              variant="outline"
+              disabled={!selectedNode}
+              onClick={() => {
+                if (selectedNode) comparison.pick("a", selectedNode.id);
+              }}
+            >
+              Use selected graph node as A
+            </Button>
+            <Button
+              variant="outline"
+              disabled={!selectedNode}
+              onClick={() => {
+                if (selectedNode) comparison.pick("b", selectedNode.id);
+              }}
+            >
+              Use selected graph node as B
+            </Button>
+            <span>
+              Comparison: dashed Shared, A only and B only evidence follows
+              direction and type filters. Exact IDs are available in the
+              comparison tables and results.
+            </span>
+          </>
+        )}
         <span>
           {selectedNode
             ? `${String(graph.nodes.find((node) => node.id === selectedNode.id)?.properties.name ?? selectedNode.id)} · ${selectedNode.pinned ? "Pinned" : "Free"}`
