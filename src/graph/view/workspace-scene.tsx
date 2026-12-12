@@ -1,0 +1,426 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
+import {
+  fitViewport,
+  type Point,
+  screenToWorld,
+  type Viewport,
+  zoomAt,
+} from "../geometry";
+import type { EntitySelection } from "../inspector/selection";
+import type { Graph } from "../model";
+import { paintScene } from "./canvas";
+import {
+  edgePaths,
+  hitEdge,
+  initialPositions,
+  moveNode,
+  overlaps,
+} from "./scene";
+
+const limits = { minScale: 0.2, maxScale: 4 };
+export function WorkspaceScene({
+  graph,
+  selection,
+  onSelectionChange,
+  theme,
+}: {
+  graph: Graph;
+  selection: EntitySelection | null;
+  onSelectionChange: (value: EntitySelection | null) => void;
+  theme: string;
+}) {
+  const [nodes, setNodes] = useState(() => initialPositions(graph));
+  const [camera, setCamera] = useState<Viewport>({ x: 270, y: 260, scale: 1 });
+  const [size, setSize] = useState({ width: 600, height: 500 });
+  const [failure, setFailure] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const [positionControls, setPositionControls] = useState(false);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const initiallyFitted = useRef(false);
+  const host = useRef<HTMLDivElement>(null);
+  const gesture = useRef<{
+    start: Point;
+    last: Point;
+    nodeId?: string;
+    moved: boolean;
+  } | null>(null);
+  const paths = useMemo(() => edgePaths(graph, nodes), [graph, nodes]);
+  const collisions = overlaps(nodes);
+  const selectedNode =
+    selection?.kind === "node"
+      ? nodes.find((node) => node.id === selection.id)
+      : undefined;
+  useEffect(() => {
+    setNodes(initialPositions(graph));
+  }, [graph]);
+  useEffect(() => {
+    const element = canvas.current;
+    if (!element) return;
+    const wheel = (event: WheelEvent) => {
+      event.preventDefault();
+      const rect = element.getBoundingClientRect();
+      setCamera((current) =>
+        zoomAt(
+          current,
+          { x: event.clientX - rect.left, y: event.clientY - rect.top },
+          Math.exp(-Math.max(-200, Math.min(200, event.deltaY)) * 0.002),
+          limits,
+        ),
+      );
+    };
+    element.addEventListener("wheel", wheel, { passive: false });
+    return () => element.removeEventListener("wheel", wheel);
+  }, []);
+  useEffect(() => {
+    const element = host.current;
+    if (!element) return;
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry) {
+        setSize({
+          width: entry.contentRect.width,
+          height: entry.contentRect.height,
+        });
+        if (!initiallyFitted.current && entry.contentRect.width > 80) {
+          initiallyFitted.current = true;
+          const initial = initialPositions(graph);
+          const bounds = [
+            ...initial,
+            ...edgePaths(graph, initial).flatMap((path) =>
+              path.points.map((point) => ({ ...point, radius: 15 })),
+            ),
+          ];
+          setCamera(
+            fitViewport(bounds, {
+              width: entry.contentRect.width,
+              height: entry.contentRect.height,
+              padding: 40,
+              ...limits,
+            }).viewport,
+          );
+        }
+      }
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [graph]);
+  useEffect(() => {
+    // Theme is an explicit redraw input because CSS variables are read here.
+    void theme;
+    void attempt;
+    try {
+      const element = canvas.current;
+      const context = element?.getContext("2d");
+      if (!element || !context) {
+        setFailure(true);
+        return;
+      }
+      const ratio = window.devicePixelRatio || 1;
+      element.width = Math.round(size.width * ratio);
+      element.height = Math.round(size.height * ratio);
+      context.setTransform(ratio, 0, 0, ratio, 0, 0);
+      context.clearRect(0, 0, size.width, size.height);
+      const style = getComputedStyle(element);
+      const color = (name: string) => style.getPropertyValue(name).trim();
+      paintScene(context, graph, nodes, camera, selection, {
+        ink: color("--ink"),
+        accent: color("--ring"),
+        surface: color("--popover"),
+        muted: color("--muted-foreground"),
+        edges: [color("--chart-1"), color("--chart-2")],
+        font: style.fontFamily,
+      });
+      setFailure(false);
+    } catch {
+      setFailure(true);
+    }
+  }, [graph, nodes, camera, selection, size, theme, attempt]);
+
+  function fitGraph() {
+    const all = [
+      ...nodes,
+      ...paths.flatMap((path) =>
+        path.points.map((point) => ({ ...point, radius: 15 })),
+      ),
+    ];
+    setCamera(fitViewport(all, { ...size, ...limits, padding: 40 }).viewport);
+  }
+  function zoom(
+    factor: number,
+    cursor = { x: size.width / 2, y: size.height / 2 },
+  ) {
+    setCamera((current) => zoomAt(current, cursor, factor, limits));
+  }
+  function pin() {
+    if (selectedNode)
+      setNodes((current) =>
+        current.map((node) =>
+          node.id === selectedNode.id
+            ? { ...node, pinned: !node.pinned }
+            : node,
+        ),
+      );
+  }
+  function nudge(dx: number, dy: number) {
+    if (selectedNode)
+      setNodes((current) =>
+        moveNode(current, selectedNode.id, {
+          x: selectedNode.x + dx,
+          y: selectedNode.y + dy,
+        }),
+      );
+  }
+  function local(event: { clientX: number; clientY: number }) {
+    const rect = canvas.current?.getBoundingClientRect();
+    return {
+      x: event.clientX - (rect?.left ?? 0),
+      y: event.clientY - (rect?.top ?? 0),
+    };
+  }
+  return (
+    <div className="scene">
+      <fieldset className="scene-toolbar" aria-label="Graph controls">
+        <Button variant="outline" onClick={fitGraph}>
+          Fit graph
+        </Button>
+        <Button
+          variant="outline"
+          aria-label="Zoom in"
+          onClick={() => zoom(1.25)}
+        >
+          +
+        </Button>
+        <Button
+          variant="outline"
+          aria-label="Zoom out"
+          onClick={() => zoom(0.8)}
+        >
+          −
+        </Button>
+        <span className="muted" aria-live="polite">
+          {Math.round(camera.scale * 100)}%
+        </span>
+        <Button
+          variant="outline"
+          aria-expanded={positionControls}
+          aria-controls="pan-controls node-move-controls"
+          onClick={() => setPositionControls((value) => !value)}
+        >
+          Position controls
+        </Button>
+        <span id="pan-controls" hidden={!positionControls}>
+          <Button
+            variant="outline"
+            onClick={() => setCamera((c) => ({ ...c, x: c.x + 60 }))}
+          >
+            Pan right
+          </Button>
+          <Button
+            variant="outline"
+            onClick={() => setCamera((c) => ({ ...c, x: c.x - 60 }))}
+          >
+            Pan left
+          </Button>
+          <Button
+            variant="outline"
+            onClick={() => setCamera((c) => ({ ...c, y: c.y + 60 }))}
+          >
+            Pan down
+          </Button>
+          <Button
+            variant="outline"
+            onClick={() => setCamera((c) => ({ ...c, y: c.y - 60 }))}
+          >
+            Pan up
+          </Button>
+        </span>
+      </fieldset>
+      <div ref={host} className="scene-viewport">
+        <canvas
+          ref={canvas}
+          tabIndex={0}
+          aria-label="Interactive sample graph"
+          aria-describedby="scene-help"
+          data-camera={JSON.stringify(camera)}
+          onKeyDown={(event) => {
+            const delta: Record<string, Point> = {
+              ArrowLeft: { x: -20, y: 0 },
+              ArrowRight: { x: 20, y: 0 },
+              ArrowUp: { x: 0, y: -20 },
+              ArrowDown: { x: 0, y: 20 },
+            };
+            const direction = delta[event.key];
+            if (direction) {
+              event.preventDefault();
+              if (event.shiftKey) nudge(direction.x, direction.y);
+              else
+                setCamera((c) => ({
+                  ...c,
+                  x: c.x + direction.x,
+                  y: c.y + direction.y,
+                }));
+            }
+            if (event.key === "+" || event.key === "=") {
+              event.preventDefault();
+              zoom(1.25);
+            }
+            if (event.key === "-") {
+              event.preventDefault();
+              zoom(0.8);
+            }
+            if (event.key.toLowerCase() === "f") {
+              event.preventDefault();
+              fitGraph();
+            }
+            if (event.key.toLowerCase() === "p") {
+              event.preventDefault();
+              pin();
+            }
+            if (event.key === "Escape") onSelectionChange(null);
+          }}
+          onPointerDown={(event) => {
+            if (event.button !== 0) return;
+            const point = local(event),
+              world = screenToWorld(point, camera);
+            const node = nodes.find(
+              (node) =>
+                Math.hypot(node.x - world.x, node.y - world.y) <= node.radius,
+            );
+            gesture.current = {
+              start: point,
+              last: point,
+              nodeId: node?.id,
+              moved: false,
+            };
+            event.currentTarget.setPointerCapture(event.pointerId);
+            event.currentTarget.focus();
+            if (node) onSelectionChange({ kind: "node", id: node.id });
+          }}
+          onPointerMove={(event) => {
+            const drag = gesture.current;
+            if (!drag) return;
+            const point = local(event);
+            if (Math.hypot(point.x - drag.start.x, point.y - drag.start.y) > 3)
+              drag.moved = true;
+            if (drag.moved) {
+              if (drag.nodeId)
+                setNodes((current) =>
+                  moveNode(
+                    current,
+                    drag.nodeId ?? "",
+                    screenToWorld(point, camera),
+                  ),
+                );
+              else
+                setCamera((c) => ({
+                  ...c,
+                  x: c.x + point.x - drag.last.x,
+                  y: c.y + point.y - drag.last.y,
+                }));
+            }
+            drag.last = point;
+          }}
+          onPointerUp={(event) => {
+            const drag = gesture.current;
+            if (drag && !drag.moved && !drag.nodeId) {
+              const edgeId = hitEdge(
+                paths,
+                screenToWorld(local(event), camera),
+                12 / camera.scale,
+              );
+              onSelectionChange(
+                edgeId === undefined
+                  ? null
+                  : { kind: "relationship", id: edgeId },
+              );
+            }
+            gesture.current = null;
+          }}
+          onPointerCancel={() => {
+            gesture.current = null;
+          }}
+        />
+        {failure && (
+          <div className="scene-message" role="alert">
+            <h3>Graph could not be drawn</h3>
+            <p>Use the entity list to inspect every loaded record.</p>
+            <Button onClick={() => setAttempt((value) => value + 1)}>
+              Retry drawing
+            </Button>
+          </div>
+        )}
+        {!graph.nodes.length && (
+          <div className="scene-message">
+            <h3>No graph loaded</h3>
+            <p>Load the sample to explore nodes and directed relationships.</p>
+          </div>
+        )}
+      </div>
+      <p id="scene-help" className="scene-help">
+        Drag background to pan · wheel to zoom at cursor · arrows pan · F fits ·
+        select via entity list · Shift + arrows move selected node · P pins
+      </p>
+      <fieldset className="scene-toolbar" aria-label="Selected node controls">
+        <span>
+          {selectedNode
+            ? `${String(graph.nodes.find((node) => node.id === selectedNode.id)?.properties.name ?? selectedNode.id)} · ${selectedNode.pinned ? "Pinned" : "Free"}`
+            : "Select a node to move or pin"}
+        </span>
+        <Button variant="outline" disabled={!selectedNode} onClick={pin}>
+          {selectedNode?.pinned ? "Unpin node" : "Pin node"}
+        </Button>
+        <span id="node-move-controls" hidden={!positionControls}>
+          <Button
+            variant="outline"
+            disabled={!selectedNode || selectedNode.pinned}
+            onClick={() => nudge(-20, 0)}
+          >
+            Move left
+          </Button>
+          <Button
+            variant="outline"
+            disabled={!selectedNode || selectedNode.pinned}
+            onClick={() => nudge(20, 0)}
+          >
+            Move right
+          </Button>
+          <Button
+            variant="outline"
+            disabled={!selectedNode || selectedNode.pinned}
+            onClick={() => nudge(0, -20)}
+          >
+            Move up
+          </Button>
+          <Button
+            variant="outline"
+            disabled={!selectedNode || selectedNode.pinned}
+            onClick={() => nudge(0, 20)}
+          >
+            Move down
+          </Button>
+        </span>
+      </fieldset>
+      <div className="scene-status" role="status">
+        {collisions.length
+          ? `${collisions.length} unresolved node overlap(s): ${collisions.map((pair) => pair.map((id) => JSON.stringify(id)).join(" / ")).join(", ")}. Unpin and move nodes to resolve.`
+          : "No node overlaps."}{" "}
+        <Button
+          variant="link"
+          onClick={() =>
+            setNodes((current) =>
+              initialPositions(graph).map(
+                (node) =>
+                  current.find((old) => old.id === node.id && old.pinned) ??
+                  node,
+              ),
+            )
+          }
+        >
+          Recover free placements
+        </Button>
+      </div>
+    </div>
+  );
+}

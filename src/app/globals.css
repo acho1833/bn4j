@@ -1,7 +1,7 @@
 @import "tailwindcss";
 
 :root {
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--font-sans, system-ui, sans-serif);
   color-scheme: dark;
 }
 * {
@@ -25,34 +25,148 @@ a {
 }
 button:focus-visible,
 a:focus-visible {
-  outline: 3px solid var(--accent);
+  outline: 3px solid var(--primary);
   outline-offset: 4px;
 }
 .workspace {
+  --font-sans:
+    ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
+  --font-mono:
+    ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono",
+    "Courier New", monospace;
+  --font-serif: ui-serif, Georgia, Cambria, "Times New Roman", Times, serif;
+  --radius: 0.5rem;
+  --tracking-tighter: calc(var(--tracking-normal) - 0.05em);
+  --tracking-tight: calc(var(--tracking-normal) - 0.025em);
+  --tracking-wide: calc(var(--tracking-normal) + 0.025em);
+  --tracking-wider: calc(var(--tracking-normal) + 0.05em);
+  --tracking-widest: calc(var(--tracking-normal) + 0.1em);
+  --background: oklch(0.9818 0.0054 95.0986);
+  --foreground: oklch(0.3438 0.0269 95.7226);
+  --card: oklch(0.9818 0.0054 95.0986);
+  --card-foreground: oklch(0.1908 0.002 106.5859);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.2671 0.0196 98.939);
+  --primary: oklch(0.6171 0.1375 39.0427);
+  --primary-foreground: oklch(1 0 0);
+  --secondary: oklch(0.9245 0.0138 92.9892);
+  --secondary-foreground: oklch(0.4334 0.0177 98.6048);
+  --muted: oklch(0.9341 0.0153 90.239);
+  --muted-foreground: oklch(0.6059 0.0075 97.4233);
+  --accent: oklch(0.9245 0.0138 92.9892);
+  --accent-foreground: oklch(0.2671 0.0196 98.939);
+  --destructive: oklch(0.1908 0.002 106.5859);
+  --destructive-foreground: oklch(1 0 0);
+  --border: oklch(0.8847 0.0069 97.3627);
+  --input: oklch(0.7621 0.0156 98.3528);
+  --ring: oklch(0.6171 0.1375 39.0427);
+  --chart-1: oklch(0.5583 0.1276 42.9956);
+  --chart-2: oklch(0.6898 0.1581 290.4107);
+  --chart-3: oklch(0.8816 0.0276 93.128);
+  --chart-4: oklch(0.8822 0.0403 298.1792);
+  --chart-5: oklch(0.5608 0.1348 42.0584);
+  --sidebar: oklch(0.9663 0.008 98.8792);
+  --sidebar-foreground: oklch(0.359 0.0051 106.6524);
+  --sidebar-primary: oklch(0.6171 0.1375 39.0427);
+  --sidebar-primary-foreground: oklch(0.9881 0 0);
+  --sidebar-accent: oklch(0.9245 0.0138 92.9892);
+  --sidebar-accent-foreground: oklch(0.325 0 0);
+  --sidebar-border: oklch(0.9401 0 0);
+  --sidebar-ring: oklch(0.7731 0 0);
+  --shadow-color: oklch(0 0 0);
+  --shadow-opacity: 0.1;
+  --shadow-blur: 3px;
+  --shadow-spread: 0px;
+  --shadow-offset-x: 0;
+  --shadow-offset-y: 1px;
+  --letter-spacing: 0em;
+  --spacing: 0.25rem;
+  --shadow-2xs: 0 1px 3px 0px hsl(0 0% 0% / 0.05);
+  --shadow-xs: 0 1px 3px 0px hsl(0 0% 0% / 0.05);
+  --shadow-sm:
+    0 1px 3px 0px hsl(0 0% 0% / 0.1), 0 1px 2px -1px hsl(0 0% 0% / 0.1);
+  --shadow: 0 1px 3px 0px hsl(0 0% 0% / 0.1), 0 1px 2px -1px hsl(0 0% 0% / 0.1);
+  --shadow-md:
+    0 1px 3px 0px hsl(0 0% 0% / 0.1), 0 2px 4px -1px hsl(0 0% 0% / 0.1);
+  --shadow-lg:
+    0 1px 3px 0px hsl(0 0% 0% / 0.1), 0 4px 6px -1px hsl(0 0% 0% / 0.1);
+  --shadow-xl:
+    0 1px 3px 0px hsl(0 0% 0% / 0.1), 0 8px 10px -1px hsl(0 0% 0% / 0.1);
+  --shadow-2xl: 0 1px 3px 0px hsl(0 0% 0% / 0.25);
+  --tracking-normal: 0em;
+  --bg: var(--background);
+  --surface: var(--card);
+  --ink: var(--foreground);
+  --line: var(--border);
+  --soft: var(--accent);
+  --canvas: var(--muted);
   color-scheme: light;
-  --bg: #f6f6f0;
-  --surface: #fff;
-  --ink: #263428;
-  --muted: #657064;
-  --line: #dce1d6;
-  --accent: #476a31;
-  --soft: #eaf0e0;
-  --canvas: #f0f2e9;
   background: var(--bg);
   color: var(--ink);
   min-height: 100vh;
   padding: 0 36px;
 }
 .workspace[data-theme="dark"] {
+  --background: oklch(0.2679 0.0036 106.6427);
+  --foreground: oklch(0.8074 0.0142 93.0137);
+  --card: oklch(0.2679 0.0036 106.6427);
+  --card-foreground: oklch(0.9818 0.0054 95.0986);
+  --popover: oklch(0.3085 0.0035 106.6039);
+  --popover-foreground: oklch(0.9211 0.004 106.4781);
+  --primary: oklch(0.6724 0.1308 38.7559);
+  --primary-foreground: oklch(1 0 0);
+  --secondary: oklch(0.9818 0.0054 95.0986);
+  --secondary-foreground: oklch(0.3085 0.0035 106.6039);
+  --muted: oklch(0.2213 0.0038 106.707);
+  --muted-foreground: oklch(0.7713 0.0169 99.0657);
+  --accent: oklch(0.213 0.0078 95.4245);
+  --accent-foreground: oklch(0.9663 0.008 98.8792);
+  --destructive: oklch(0.6368 0.2078 25.3313);
+  --destructive-foreground: oklch(1 0 0);
+  --border: oklch(0.3618 0.0101 106.8928);
+  --input: oklch(0.4336 0.0113 100.2195);
+  --ring: oklch(0.6724 0.1308 38.7559);
+  --chart-1: oklch(0.5583 0.1276 42.9956);
+  --chart-2: oklch(0.6898 0.1581 290.4107);
+  --chart-3: oklch(0.213 0.0078 95.4245);
+  --chart-4: oklch(0.3074 0.0516 289.323);
+  --chart-5: oklch(0.5608 0.1348 42.0584);
+  --radius: 0.5rem;
+  --sidebar: oklch(0.2357 0.0024 67.7077);
+  --sidebar-foreground: oklch(0.8074 0.0142 93.0137);
+  --sidebar-primary: oklch(0.325 0 0);
+  --sidebar-primary-foreground: oklch(0.9881 0 0);
+  --sidebar-accent: oklch(0.168 0.002 106.6177);
+  --sidebar-accent-foreground: oklch(0.8074 0.0142 93.0137);
+  --sidebar-border: oklch(0.9401 0 0);
+  --sidebar-ring: oklch(0.7731 0 0);
+  --font-sans:
+    ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
+  --font-serif: ui-serif, Georgia, Cambria, "Times New Roman", Times, serif;
+  --font-mono:
+    ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono",
+    "Courier New", monospace;
+  --shadow-color: oklch(0 0 0);
+  --shadow-opacity: 0.1;
+  --shadow-blur: 3px;
+  --shadow-spread: 0px;
+  --shadow-offset-x: 0;
+  --shadow-offset-y: 1px;
+  --letter-spacing: 0em;
+  --spacing: 0.25rem;
+  --shadow-2xs: 0 1px 3px 0px hsl(0 0% 0% / 0.05);
+  --shadow-xs: 0 1px 3px 0px hsl(0 0% 0% / 0.05);
+  --shadow-sm:
+    0 1px 3px 0px hsl(0 0% 0% / 0.1), 0 1px 2px -1px hsl(0 0% 0% / 0.1);
+  --shadow: 0 1px 3px 0px hsl(0 0% 0% / 0.1), 0 1px 2px -1px hsl(0 0% 0% / 0.1);
+  --shadow-md:
+    0 1px 3px 0px hsl(0 0% 0% / 0.1), 0 2px 4px -1px hsl(0 0% 0% / 0.1);
+  --shadow-lg:
+    0 1px 3px 0px hsl(0 0% 0% / 0.1), 0 4px 6px -1px hsl(0 0% 0% / 0.1);
+  --shadow-xl:
+    0 1px 3px 0px hsl(0 0% 0% / 0.1), 0 8px 10px -1px hsl(0 0% 0% / 0.1);
+  --shadow-2xl: 0 1px 3px 0px hsl(0 0% 0% / 0.25);
   color-scheme: dark;
-  --bg: #141c18;
-  --surface: #1d2721;
-  --ink: #e8eee1;
-  --muted: #a6b6a6;
-  --line: #39483d;
-  --accent: #c1e98e;
-  --soft: #33462c;
-  --canvas: #18211b;
 }
 .topbar {
   height: 86px;
@@ -84,7 +198,7 @@ a:focus-visible {
   margin-right: 4px;
 }
 .brand-mark > span {
-  color: #c3e49a;
+  color: var(--primary);
 }
 .brand-divider {
   height: 20px;
@@ -104,7 +218,7 @@ a:focus-visible {
   font-weight: 700;
 }
 .sample-badge {
-  color: var(--accent);
+  color: var(--primary);
 }
 .theme-button,
 .secondary-button {
@@ -128,7 +242,7 @@ a:focus-visible {
 }
 .breadcrumb {
   font-size: 11px;
-  color: var(--muted);
+  color: var(--foreground);
   margin-bottom: 18px;
 }
 .breadcrumb span {
@@ -143,18 +257,18 @@ h1 {
   line-height: 1.2;
 }
 .intro-period {
-  color: var(--accent);
+  color: var(--primary);
 }
 .workspace-intro p {
   font-size: 13px;
-  color: var(--muted);
+  color: var(--foreground);
   margin: 12px 0 0;
   line-height: 1.6;
 }
 .workspace-number {
   font-size: 34px;
   font-weight: 300;
-  color: var(--muted);
+  color: var(--foreground);
   white-space: nowrap;
 }
 .workspace-number span {
@@ -184,14 +298,14 @@ h1 {
 .query-dot {
   width: 7px;
   height: 7px;
-  background: var(--accent);
+  background: var(--primary);
   border-radius: 50%;
 }
 .query-counts {
   display: flex;
   gap: 18px;
   font-size: 12px;
-  color: var(--muted);
+  color: var(--foreground);
 }
 .query-counts strong {
   color: var(--ink);
@@ -224,7 +338,7 @@ h1 {
   padding: 21px 19px 18px;
 }
 .eyebrow {
-  color: var(--muted);
+  color: var(--foreground);
   font-size: 9px;
   display: block;
   margin-bottom: 10px;
@@ -236,7 +350,7 @@ h2 {
   letter-spacing: -0.4px;
 }
 .muted {
-  color: var(--muted);
+  color: var(--foreground);
   font-size: 11px;
 }
 h2 .muted {
@@ -249,11 +363,11 @@ h2 .muted {
   border-radius: 4px;
   padding: 4px 6px;
   white-space: nowrap;
-  color: var(--muted);
+  color: var(--foreground);
 }
 .list-help {
   font-size: 10px;
-  color: var(--muted);
+  color: var(--foreground);
   padding: 0 19px 15px;
   margin: 0;
   border-bottom: 1px solid var(--line);
@@ -285,10 +399,10 @@ h2 .muted {
   width: 100%;
   padding: 10px 12px;
   margin-bottom: 8px;
-  border: 1px solid var(--accent);
+  border: 1px solid var(--primary);
   border-radius: 6px;
   background: var(--soft);
-  color: var(--accent);
+  color: var(--primary);
   font-size: 12px;
 }
 .entity-icon {
@@ -297,7 +411,7 @@ h2 .muted {
   flex-shrink: 0;
   width: 27px;
   height: 27px;
-  color: var(--accent);
+  color: var(--primary);
   background: var(--soft);
   border: 1px solid var(--line);
   border-radius: 50%;
@@ -321,7 +435,7 @@ h2 .muted {
 .entity-id,
 .edge-direction {
   font-size: 10px;
-  color: var(--muted);
+  color: var(--foreground);
   overflow-wrap: anywhere;
   line-height: 1.5;
 }
@@ -334,11 +448,11 @@ h2 .muted {
   margin: 2px 0 4px;
 }
 .relationship-hint {
-  color: var(--accent);
+  color: var(--primary);
   margin-top: 4px;
   font-weight: 600;
 }
-.ui-button {
+.workspace .ui-button {
   transition:
     background-color 120ms,
     border-color 120ms;
@@ -348,9 +462,9 @@ h2 .muted {
   cursor: default;
 }
 .ui-button-default {
-  background: var(--accent);
+  background: var(--primary);
   color: var(--bg);
-  border: 1px solid var(--accent);
+  border: 1px solid var(--primary);
   border-radius: 7px;
   padding: 9px 13px;
 }
@@ -362,20 +476,20 @@ h2 .muted {
   background: transparent;
 }
 .ui-button-link {
-  color: var(--accent);
+  color: var(--primary);
 }
 code {
-  font-family: Consolas, "Courier New", monospace;
+  font-family: var(--font-mono);
 }
 .row-chevron {
-  color: var(--muted);
+  color: var(--foreground);
   margin-left: auto;
 }
 .list-footer,
 .canvas-footer {
   padding: 14px 18px;
   font-size: 10px;
-  color: var(--muted);
+  color: var(--foreground);
   border-top: 1px solid var(--line);
 }
 .graph-panel {
@@ -388,7 +502,7 @@ code {
 }
 .status-pill {
   font-size: 9px;
-  color: var(--muted);
+  color: var(--foreground);
   display: flex;
   align-items: center;
   gap: 6px;
@@ -396,7 +510,7 @@ code {
 .status-pill > span {
   width: 5px;
   height: 5px;
-  background: var(--muted);
+  background: var(--muted-foreground);
   border-radius: 50%;
   flex-shrink: 0;
 }
@@ -421,7 +535,7 @@ code {
   place-items: center;
   border: 1px solid var(--line);
   background: var(--surface);
-  color: var(--accent);
+  color: var(--primary);
   font-size: 30px;
   border-radius: 17px;
   margin: 0 auto 25px;
@@ -434,13 +548,13 @@ code {
   margin: 0 0 12px;
 }
 .canvas-empty p {
-  color: var(--muted);
+  color: var(--foreground);
   font-size: 12px;
   line-height: 1.8;
   margin: 0 0 24px;
 }
-.canvas-empty a {
-  color: var(--accent);
+.workspace .canvas-empty a {
+  color: var(--primary);
   font-size: 11px;
   font-weight: 600;
   text-underline-offset: 5px;
@@ -473,7 +587,7 @@ code {
 }
 h4 {
   font-size: 10px;
-  color: var(--muted);
+  color: var(--foreground);
   font-weight: 600;
   margin: 22px 0 12px;
 }
@@ -483,7 +597,7 @@ h4 {
   gap: 6px;
 }
 .label {
-  color: var(--accent);
+  color: var(--primary);
   background: var(--soft);
   padding: 6px 9px;
   border-radius: 4px;
@@ -520,7 +634,7 @@ h4 {
 }
 .value-type {
   display: block;
-  color: var(--muted);
+  color: var(--foreground);
   font-size: 9px;
   margin-top: 7px;
 }
@@ -540,7 +654,7 @@ h4 {
   border: none;
   padding: 0;
   background: transparent;
-  color: var(--accent);
+  color: var(--primary);
   font-size: 11px;
   text-decoration: underline;
   text-underline-offset: 3px;
@@ -564,7 +678,7 @@ h4 {
 }
 .empty-list p {
   font-size: 12px;
-  color: var(--muted);
+  color: var(--foreground);
   line-height: 1.7;
 }
 .workspace-footer {
@@ -572,7 +686,7 @@ h4 {
   justify-content: space-between;
   gap: 16px;
   padding: 24px 0;
-  color: var(--muted);
+  color: var(--foreground);
   font-size: 10px;
 }
 @media (min-width: 1600px) {
@@ -644,4 +758,51 @@ h4 {
   .inspector:not(.collapsed) {
     grid-column: 1;
   }
+}
+
+/* Claude preset: https://tweakcn.com/r/themes/claude.json. Keep official token names intact. */
+.workspace {
+  font-family: var(--font-sans);
+  letter-spacing: var(--tracking-normal);
+}
+.entity-panel {
+  background: var(--sidebar);
+}
+.entity-panel,
+.graph-panel,
+.inspector,
+.query-summary,
+.workspace .ui-button {
+  border-radius: var(--radius);
+}
+.entity-row.selected,
+.view-details,
+.label,
+.entity-icon {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+.entity-row.selected {
+  border-color: var(--ring);
+}
+.ui-button-default {
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+.workspace .ui-button-default {
+  background: var(--accent);
+  color: var(--accent-foreground);
+  border-color: var(--primary);
+}
+.workspace button:focus-visible,
+.workspace a:focus-visible {
+  outline: 2px solid var(--foreground);
+  box-shadow: 0 0 0 4px var(--background);
+}
+.sample-badge,
+.relationship-hint,
+.text-button,
+.ui-button-link,
+.workspace .canvas-empty a {
+  color: var(--foreground);
 }
