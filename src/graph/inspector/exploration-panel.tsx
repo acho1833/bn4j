@@ -336,6 +336,11 @@ export function ExplorationPanel({
       {result && (
         <div className="exploration-results">
           <h4>Results for {name(result.question.source, result.graph)}</h4>
+          {result.question.kind === "connection" && (
+            <p>
+              Connection target: {name(result.question.target, result.graph)}
+            </p>
+          )}
           <p>
             {result.question.kind} · {result.question.direction} · type{" "}
             {result.question.relationshipTypes

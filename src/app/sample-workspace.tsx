@@ -352,6 +352,7 @@ export function SampleWorkspace({ sample }: { sample: Graph }) {
         </details>
       </section>
       <GraphWorkspace
+        theme={theme}
         graph={graph}
         selection={selection}
         onSelectionChange={chooseSelection}

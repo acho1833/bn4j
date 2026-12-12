@@ -6,7 +6,11 @@ import { explorationExample } from "./exploration-example";
 import type { EntitySelection } from "./selection";
 import { GraphWorkspace } from "./workspace";
 
-export function ExplorationExampleWorkspace() {
+export function ExplorationExampleWorkspace({
+  theme = "dark",
+}: {
+  theme?: "light" | "dark";
+} = {}) {
   const [selection, setSelection] = useState<EntitySelection | null>({
     kind: "node",
     id: "A",
@@ -27,12 +31,13 @@ export function ExplorationExampleWorkspace() {
         provenance="Built-in route example · synthetic, complete fixture only"
         offerExample={false}
         idPrefix="route-example-"
+        theme={theme}
       >
         <WorkspaceScene
           graph={explorationExample}
           selection={selection}
           onSelectionChange={setSelection}
-          theme="dark"
+          theme={theme}
           idPrefix="route-example-"
         />
       </GraphWorkspace>

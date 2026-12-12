@@ -25,6 +25,7 @@ export interface GraphWorkspaceProps {
   provenance?: string;
   offerExample?: boolean;
   idPrefix?: string;
+  theme?: "light" | "dark";
 }
 
 export function GraphWorkspace({
@@ -35,6 +36,7 @@ export function GraphWorkspace({
   provenance = "Sample data · no database connection",
   offerExample = true,
   idPrefix = "",
+  theme = "dark",
 }: GraphWorkspaceProps) {
   const [exampleOpen, setExampleOpen] = useState(false);
   const [collapsedKey, setCollapsedKey] = useState<string | null>(null);
@@ -117,7 +119,7 @@ export function GraphWorkspace({
               ? "Close built-in route example"
               : "Open built-in route example"}
           </Button>
-          {exampleOpen && <ExplorationExampleWorkspace />}
+          {exampleOpen && <ExplorationExampleWorkspace theme={theme} />}
         </div>
       )}
       <div hidden={exampleOpen}>
