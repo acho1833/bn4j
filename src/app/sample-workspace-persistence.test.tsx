@@ -172,6 +172,109 @@ function fixture(initial: Workspace[] = []) {
   };
 }
 
+it("keeps the first revisit of a newly saved tab's newer unsaved investigation", async () => {
+  const f = fixture();
+  const tabs = await f.tabs();
+  await tabs.initialize();
+  const a = tabs.current().key;
+  const b = tabs.controller.create();
+  const baseline = tabs.scene(b, "sample").sceneState;
+  baseline.onChange({
+    scope: baseline.scope,
+    camera: { x: 0, y: 0, scale: 1 },
+    positions: [{ id: "Ada", x: 1, y: 2, pinned: false }],
+  });
+  await tabs.save();
+  const scene = tabs.scene(b, "sample").sceneState;
+  const newer = {
+    scope: scene.scope,
+    camera: { x: 42, y: 57, scale: 2 },
+    positions: [{ id: "Ada", x: 81, y: 93, pinned: true }],
+  };
+  scene.onChange(newer);
+  tabs.filter(b, "sample").onFilterChange({ sourceId: "Grace" });
+  tabs.updateView(b, {
+    ...tabs.current().view,
+    selection: { kind: "node", id: "Grace" },
+  });
+  const draft = tabs.draft(b, "sample");
+  draft.onChange({ ...draft.value, text: "private session draft" });
+  const calls = f.calls.length;
+  await tabs.controller.activate(a);
+  await tabs.controller.activate(b);
+  expect(tabs.scene(b, "sample").sceneState.initialState).toEqual(newer);
+  expect(tabs.filter(b, "sample").filter).toEqual({ sourceId: "Grace" });
+  expect(tabs.current().view.selection).toEqual({ kind: "node", id: "Grace" });
+  expect(tabs.draft(b, "sample").value.text).toBe("private session draft");
+  expect(tabs.summary().tabs.find((tab) => tab.key === b)?.dirty).toBe(true);
+  expect(f.calls.slice(calls).map((call) => call.path)).toEqual([
+    "workspaces.setLayout",
+  ]);
+});
+
+it("keeps a late saved tab reopenable after an intervening edit", async () => {
+  const f = fixture([stored("A"), stored("B")]);
+  const tabs = await f.tabs();
+  await tabs.initialize();
+  const a = tabs.current().key;
+  const delay = deferred<unknown>();
+  const started = deferred<void>();
+  f.overrides.set("workspaces.load", () => {
+    started.resolve();
+    return delay.promise;
+  });
+  const pending = tabs.controller.activate("saved:B");
+  await started.promise;
+  tabs.controller.edit(a, { name: "Keep A edits" });
+  delay.resolve(stored("B"));
+  await pending;
+  expect(tabs.current()).toMatchObject({ key: a, name: "Keep A edits" });
+  expect(tabs.summary().closed).toContainEqual({ key: "saved:B", name: "B" });
+  expect(f.writes()).toEqual([]);
+  await tabs.save();
+  expect(tabs.summary().failure).toBeNull();
+  expect(f.writes().at(-1)?.path).toBe("workspaces.setLayout");
+  const c = tabs.controller.create();
+  expect(() => tabs.controller.reorder([c, a])).not.toThrow();
+  f.overrides.delete("workspaces.load");
+  await tabs.controller.activate("saved:B");
+  expect(tabs.current().name).toBe("B");
+});
+
+it("notifies the scene owner once when camera-only edits first become unsaved", async () => {
+  const f = fixture();
+  const tabs = await f.tabs();
+  await tabs.initialize();
+  const key = tabs.current().key;
+  const notify = vi.fn(() => activeInvestigationStatus(tabs.summary()));
+  const scene = tabs.scene(key, "sample", notify).sceneState;
+  const baseline = {
+    scope: scene.scope,
+    camera: { x: 0, y: 0, scale: 1 },
+    positions: [{ id: "Ada", x: 1, y: 2, pinned: false }],
+  };
+  scene.onChange(baseline);
+  expect(notify).not.toHaveBeenCalled();
+  await tabs.save();
+  scene.onChange({ ...baseline, camera: { x: 10, y: 20, scale: 2 } });
+  expect(notify).toHaveBeenCalledTimes(1);
+  expect(notify.mock.results[0].value).toContain("Unsaved edits");
+  scene.onChange({ ...baseline, camera: { x: 20, y: 30, scale: 2 } });
+  expect(notify).toHaveBeenCalledTimes(1);
+  await tabs.save();
+  scene.onChange({
+    ...baseline,
+    positions: [{ id: "Ada", x: 3, y: 4, pinned: true }],
+  });
+  expect(notify).toHaveBeenCalledTimes(2);
+  const calls = f.calls.length;
+  const other = tabs.controller.create();
+  scene.onChange({ ...baseline, camera: { x: 99, y: 99, scale: 3 } });
+  expect(notify).toHaveBeenCalledTimes(2);
+  expect(tabs.current().key).toBe(other);
+  expect(f.calls).toHaveLength(calls);
+});
+
 it("saves two named samples through the actual proxy and restores only active state into real Explore", async () => {
   const clock = vi.spyOn(Date, "now").mockReturnValue(1_800_000_000_000);
   try {
@@ -266,6 +369,199 @@ it("saves two named samples through the actual proxy and restores only active st
   } finally {
     clock.mockRestore();
   }
+});
+
+it("restores the last activated saved tab without another snapshot save", async () => {
+  const f = fixture();
+  const tabs = await f.tabs();
+  await tabs.initialize();
+  const a = tabs.current().key;
+  tabs.controller.edit(a, { name: "Saved A" });
+  await tabs.save();
+  const b = tabs.controller.create();
+  tabs.controller.edit(b, { name: "Saved B" });
+  await tabs.save();
+  const rows = structuredClone([...f.rows]);
+  const before = f.calls.length;
+  await tabs.controller.activate(a);
+  expect(f.calls.slice(before).map((call) => call.path)).toEqual([
+    "workspaces.setLayout",
+  ]);
+  expect([...f.rows]).toEqual(rows);
+  const reloaded = await f.tabs();
+  const reloadStart = f.calls.length;
+  await reloaded.initialize();
+  expect(reloaded.current().name).toBe("Saved A");
+  expect(f.calls.slice(reloadStart).map((call) => call.path)).toEqual([
+    "workspaces.list",
+    "workspaces.load",
+  ]);
+});
+
+it("serializes rapid saved navigation and uses each acknowledged layout revision", async () => {
+  const f = fixture([stored("A"), stored("B")]);
+  let layout: Layout = {
+    revision: 0,
+    activeId: "A",
+    tabs: ["A", "B"].map((id) => ({ id, name: id, revision: 1 })),
+  };
+  const started = deferred<void>();
+  const release = deferred<void>();
+  let writes = 0;
+  f.overrides.set("workspaces.list", () => layout);
+  f.overrides.set("workspaces.setLayout", async (input) => {
+    const request = input as Parameters<WorkspaceOperations["setLayout"]>[0];
+    writes++;
+    if (writes === 1) {
+      started.resolve();
+      await release.promise;
+    }
+    expect(request.expectedRevision).toBe(layout.revision);
+    layout = {
+      revision: layout.revision + 1,
+      activeId: request.activeId,
+      tabs: request.ids.map((id) => {
+        const tab = layout.tabs.find((tab) => tab.id === id);
+        if (!tab) throw new Error("Unknown layout identity");
+        return tab;
+      }),
+    };
+    return layout;
+  });
+  const tabs = await f.tabs();
+  await tabs.initialize();
+  const a = tabs.current().key;
+  const b = tabs.summary().closed.find((tab) => tab.name === "B");
+  if (!b) throw new Error("Missing B");
+  const first = tabs.controller.activate(b.key);
+  await started.promise;
+  const bKey = tabs.current().key;
+  const second = tabs.controller.activate(a);
+  const third = tabs.controller.activate(bKey);
+  const last = tabs.controller.activate(a);
+  expect(writes).toBe(1);
+  release.resolve();
+  await Promise.all([first, second, third, last]);
+  expect(writes).toBe(2);
+  expect(layout.activeId).toBe("A");
+  expect(tabs.current().name).toBe("A");
+  expect(tabs.summary().failure).toBeNull();
+  const reloaded = await f.tabs();
+  await reloaded.initialize();
+  expect(reloaded.current().name).toBe("A");
+  expect(f.calls.filter((call) => call.path === "workspaces.save")).toEqual([]);
+});
+
+it("queues saved navigation behind an explicit snapshot save without a busy loss", async () => {
+  const f = fixture([stored("A"), stored("B")]);
+  const tabs = await f.tabs();
+  await tabs.initialize();
+  const a = tabs.current().key;
+  const b = tabs.summary().closed.find((tab) => tab.name === "B");
+  if (!b) throw new Error("Missing B");
+  await tabs.controller.activate(b.key);
+  const bKey = tabs.current().key;
+  await tabs.controller.activate(a);
+  const started = deferred<Parameters<WorkspaceOperations["save"]>[0]>();
+  const release = deferred<Workspace>();
+  f.overrides.set("workspaces.save", (input) => {
+    started.resolve(input as Parameters<WorkspaceOperations["save"]>[0]);
+    return release.promise;
+  });
+  const saving = tabs.save();
+  const request = await started.promise;
+  const before = f.calls.length;
+  const switching = tabs.controller.activate(bKey);
+  expect(f.calls.slice(before)).toEqual([]);
+  release.resolve({
+    id: request.id,
+    name: request.name,
+    revision: request.expectedRevision + 1,
+    state: request.state,
+  });
+  await saving;
+  await switching;
+  expect(tabs.current().name).toBe("B");
+  expect(tabs.summary().failure).toBeNull();
+  expect(f.calls.slice(before).map((call) => call.path)).toEqual([
+    "workspaces.setLayout",
+  ]);
+  const reloaded = await f.tabs();
+  await reloaded.initialize();
+  expect(reloaded.current().name).toBe("B");
+});
+
+it.each(["conflict", "unavailable"])(
+  "preserves snapshots and stops automatic metadata writes after %s",
+  async (failure) => {
+    const f = fixture([stored("A"), stored("B")]);
+    const tabs = await f.tabs();
+    await tabs.initialize();
+    const a = tabs.current().key;
+    const before = structuredClone([...f.rows]);
+    f.overrides.set("workspaces.setLayout", () => {
+      if (failure === "unavailable") throw new Error("offline");
+      return new Response(
+        JSON.stringify({
+          error: {
+            message: "Layout conflict",
+            code: -32009,
+            data: {
+              code: "CONFLICT",
+              httpStatus: 409,
+              path: "workspaces.setLayout",
+            },
+          },
+        }),
+        { status: 409, headers: { "content-type": "application/json" } },
+      );
+    });
+    const b = tabs.summary().closed.find((tab) => tab.name === "B");
+    if (!b) throw new Error("Missing B");
+    await tabs.controller.activate(b.key);
+    expect(tabs.summary().failure).toBe(failure);
+    const writes = f.writes().length;
+    await tabs.controller.activate(a);
+    await tabs.controller.reorder([...tabs.summary().open].reverse());
+    expect(f.writes()).toHaveLength(writes);
+    expect([...f.rows]).toEqual(before);
+    expect(tabs.summary().failure).toBe(failure);
+    const local = tabs.controller.create();
+    await tabs.controller.reorder([...tabs.summary().open].reverse());
+    expect(tabs.current().key).toBe(local);
+    expect(f.writes()).toHaveLength(writes);
+  },
+);
+
+it("persists saved ordering and close navigation without saving or deleting snapshots", async () => {
+  const f = fixture([stored("A"), stored("B")]);
+  const tabs = await f.tabs();
+  await tabs.initialize();
+  const a = tabs.current().key;
+  const b = tabs.summary().closed.find((tab) => tab.name === "B");
+  if (!b) throw new Error("Missing B");
+  await tabs.controller.activate(b.key);
+  const bKey = tabs.current().key;
+  const before = structuredClone([...f.rows]);
+  await tabs.controller.reorder([bKey, a]);
+  expect(f.writes().at(-1)?.input).toMatchObject({
+    ids: ["B", "A"],
+    activeId: "B",
+  });
+  await tabs.controller.close(bKey);
+  expect(f.writes().at(-1)?.input).toMatchObject({
+    ids: ["A", "B"],
+    activeId: "A",
+  });
+  expect([...f.rows]).toEqual(before);
+  const writes = f.writes().length;
+  const local = tabs.controller.create();
+  await tabs.controller.reorder([local, a]);
+  expect(f.writes()).toHaveLength(writes);
+  const reload = await f.tabs();
+  await reload.initialize();
+  expect(reload.current().name).toBe("A");
+  expect(reload.summary().closed.some((tab) => tab.name === "B")).toBe(true);
 });
 
 it("refuses local filters before any write and permits explicit clear then default-filter round-trip", async () => {
@@ -363,7 +659,8 @@ it("explicitly saves independent projections and hidden selection across named t
   await reload.controller.activate(other.key);
   expect(reload.filter(reload.current().key, "sample").filter).toEqual(second);
   expect(reload.current().name).toBe("Outgoing Grace");
-  expect(f.writes()).toHaveLength(writes);
+  expect(f.writes()).toHaveLength(writes + 1);
+  expect(f.writes().at(-1)?.path).toBe("workspaces.setLayout");
   expect(
     [...f.rows.values()].every(
       (row) => row.state.snapshot?.nodes.length === graph.nodes.length,

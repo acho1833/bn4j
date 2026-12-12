@@ -40,6 +40,7 @@ it("wires full canonical graph and retained scene state through real Explore A/B
     neighborhood: { query: neighborhood },
   });
   harness.tabs = tabs;
+  const sceneBinding = vi.spyOn(tabs, "scene");
   function render() {
     harness.scenes = [];
     const html = renderToStaticMarkup(<SampleWorkspace sample={graph} />);
@@ -48,6 +49,7 @@ it("wires full canonical graph and retained scene state through real Explore A/B
     expect(scene.graph).toBe(graph);
     expect(scene.sceneState).toBeDefined();
     if (!scene.sceneState) throw new Error("Missing scene binding");
+    expect(sceneBinding.mock.lastCall?.[2]).toEqual(expect.any(Function));
     return { html, binding: scene.sceneState };
   }
   try {

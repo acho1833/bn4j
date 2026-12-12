@@ -49,7 +49,7 @@ interface InvestigationFilterMemory {
   value: ProjectionFilter;
 }
 
-/** Session memory only. Switching never reads or writes storage or a live source.
+/** Runtime views stay in session memory. Saved navigation writes metadata only.
  * One mounted consumer owns the active graph. Closed investigations remain here.
  * Scene state and local filters use controlled bindings; other inspector state stays local.
  */
@@ -75,21 +75,71 @@ export function createSampleTabs(
   let active = "";
   let open: string[] = [];
   let edits = 0;
+  let pendingActivation = 0;
   let persistence: ReturnType<typeof createWorkspaceController> | undefined;
   let initialized = false;
   let initialization: Promise<void> | undefined;
   let catalogLoaded = false;
+  let writeTail = Promise.resolve();
+  let navigation = 0;
+  let navigationFailure: TabFailure["kind"] | null = null;
   const failures = new Map<string, TabFailure["kind"] | null>();
   const identities = new Map<string, string>();
   const hydrated = new Set<string>();
+  // Snapshot saves and navigation metadata share one serial lane. A failed
+  // metadata write stops automatic attempts until an explicit save succeeds.
+  function enqueueWrite(work: () => Promise<void>) {
+    writeTail = writeTail.then(work);
+    return writeTail;
+  }
+  function persistNavigation() {
+    const request = ++navigation;
+    if (!initialized || !persistence) return Promise.resolve();
+    const candidate = persistence
+      .getState()
+      .tabs.find((tab) => tab.key === identities.get(active));
+    if (!candidate?.savedId || candidate.revision === 0)
+      return Promise.resolve();
+    return enqueueWrite(async () => {
+      if (request !== navigation || navigationFailure || pendingActivation)
+        return;
+      const p = persistence;
+      if (!p) return;
+      const owner = active;
+      const state = p.getState();
+      const id = identities.get(owner);
+      const tab = state.tabs.find((tab) => tab.key === id);
+      // Never create or save a snapshot to make a local tab persistable.
+      if (
+        state.active !== id ||
+        !tab?.savedId ||
+        !tab.restored ||
+        tab.revision === 0 ||
+        !state.catalog.tabs.some((entry) => entry.id === tab.savedId)
+      )
+        return;
+      try {
+        p.reorder(open.map(identity));
+        await p.persistLayout();
+        navigationFailure = p.getState().failure;
+      } catch (error) {
+        navigationFailure =
+          error instanceof TabFailure ? error.kind : "unavailable";
+      }
+    });
+  }
   function touch(key = active) {
     edits++;
     const id = identities.get(key);
-    if (id && persistence?.getState().tabs.some((tab) => tab.key === id))
+    const tab = persistence?.getState().tabs.find((tab) => tab.key === id);
+    if (id && tab && persistence) {
       persistence.edit(id, {
         name: current(key).name,
         source: current(key).view.mode === "live" ? "live" : "sample",
       });
+      return !tab.dirty;
+    }
+    return false;
   }
   function attach() {
     if (persistence) return persistence;
@@ -217,7 +267,18 @@ export function createSampleTabs(
   }
   function leave() {
     generation++;
+    pendingActivation = 0;
     if (active) current().live.cancel();
+  }
+  async function reconcileOpen() {
+    if (!persistence) return;
+    // Rejected restores keep their catalog row but cannot own an invisible tab.
+    const ids = open.map(identity);
+    for (const id of persistence.getState().open)
+      if (!ids.includes(id)) persistence.close(id);
+    persistence.reorder(ids);
+    const id = identity(active);
+    if (persistence.getState().active !== id) await persistence.activate(id);
   }
   function create(register = true) {
     leave();
@@ -258,6 +319,9 @@ export function createSampleTabs(
     });
     open = [...open, key];
     active = key;
+    // Local investigations already own their runtime view, even after a save.
+    // Only create(false) placeholders may hydrate from persisted snapshots.
+    if (register) hydrated.add(key);
     if (persistence && register) {
       const state = persistence.getState();
       const spare = state.tabs.find(
@@ -276,8 +340,13 @@ export function createSampleTabs(
         leave();
         const token = generation;
         const edit = edits;
+        pendingActivation = token;
         await p.activate(key.slice(6));
-        if (token === generation && edit === edits) adopt();
+        if (pendingActivation === token) pendingActivation = 0;
+        const accepted = token === generation && edit === edits;
+        if (accepted) adopt();
+        if (!pendingActivation) await reconcileOpen();
+        if (accepted) await persistNavigation();
         return;
       }
       current(key);
@@ -288,8 +357,13 @@ export function createSampleTabs(
       if (persistence) {
         const token = generation;
         const edit = edits;
+        pendingActivation = token;
         await persistence.activate(identity(key));
-        if (token === generation && edit === edits) adopt();
+        if (pendingActivation === token) pendingActivation = 0;
+        const accepted = token === generation && edit === edits;
+        if (accepted) adopt();
+        if (!pendingActivation) await reconcileOpen();
+        if (accepted) await persistNavigation();
       }
     },
     edit(key: string, change: { name?: string }) {
@@ -311,6 +385,7 @@ export function createSampleTabs(
         active = open.at(-1) ?? "";
         if (!active) create();
       }
+      return persistNavigation();
     },
     reorder(keys: readonly string[]) {
       if (
@@ -322,9 +397,11 @@ export function createSampleTabs(
       open = [...keys];
       edits++;
       if (persistence) persistence.reorder(keys.map(identity));
+      return persistNavigation();
     },
     async restoreActive() {
       /* All session investigations are already in memory. */
+      await writeTail;
     },
   };
   return {
@@ -364,86 +441,99 @@ export function createSampleTabs(
       })();
       return initialization;
     },
-    async save(options: { includeFilters?: boolean } = {}) {
+    save(options: { includeFilters?: boolean } = {}) {
       const owner = active;
-      let failure: TabFailure["kind"] | null = null;
-      try {
-        const session = current();
-        // Refuse before create, save or layout writes. Never silently drop filters.
-        const filter = session.filters.sample?.value;
+      const requestedGeneration = generation;
+      const requestedEdits = edits;
+      return enqueueWrite(async () => {
         if (
-          session.view.mode !== "sample" ||
-          (filter &&
-            Object.keys(filter).length > 0 &&
-            !options.includeFilters) ||
-          (session.filters.sample &&
-            session.filters.sample.graph !== session.sample)
+          owner !== active ||
+          requestedGeneration !== generation ||
+          requestedEdits !== edits
         ) {
-          failure = "approval";
-          touch();
+          failures.set(owner, "busy");
           return;
         }
-        if (!initialized) {
-          failure = "unavailable";
-          return;
-        }
-        const p = attach();
-        if (p.getState().busy) {
-          failure = "busy";
-          return;
-        }
-        const key = active;
-        const edit = edits;
-        const activation = generation;
-        const memory = session.scenes.sample?.snapshot;
-        const state = syntheticStateValidator(sample)({
-          ...sampleState(session.sample),
-          ...(options.includeFilters
-            ? { exploreProjection: filter ?? {} }
-            : {}),
-          selection: session.view.selection,
-          camera: memory
-            ? {
-                x: memory.camera.x,
-                y: memory.camera.y,
-                zoom: memory.camera.scale,
-              }
-            : { x: 0, y: 0, zoom: 1 },
-          pins:
-            memory?.positions.filter((p) => p.pinned).map((p) => p.id) ?? [],
-          positions:
-            memory?.positions.map(({ id, x, y }) => ({ id, x, y })) ?? [],
-        });
-        const id = identity(key);
-        const existing = p.getState().tabs.find((tab) => tab.key === id);
-        if (!existing?.restored) {
-          failure = "unavailable";
-          return;
-        }
-        await p.activate(id);
-        if (active !== key || edits !== edit || generation !== activation) {
-          failure = "busy";
-          return;
-        }
-        p.edit(id, { name: session.name, state, source: "sample" });
-        await p.save(id);
-        failure = p.getState().failure;
-        if (
-          !failure &&
-          active === key &&
-          edits === edit &&
-          generation === activation
-        ) {
-          // Include closed and unvisited catalog IDs; persistence never deletes.
-          p.reorder(open.map(identity));
-          await p.persistLayout();
+        let failure: TabFailure["kind"] | null = null;
+        try {
+          const session = current();
+          // Refuse before create, save or layout writes. Never silently drop filters.
+          const filter = session.filters.sample?.value;
+          if (
+            session.view.mode !== "sample" ||
+            (filter &&
+              Object.keys(filter).length > 0 &&
+              !options.includeFilters) ||
+            (session.filters.sample &&
+              session.filters.sample.graph !== session.sample)
+          ) {
+            failure = "approval";
+            touch();
+            return;
+          }
+          if (!initialized) {
+            failure = "unavailable";
+            return;
+          }
+          const p = attach();
+          if (p.getState().busy) {
+            failure = "busy";
+            return;
+          }
+          const key = active;
+          const edit = edits;
+          const activation = generation;
+          const memory = session.scenes.sample?.snapshot;
+          const state = syntheticStateValidator(sample)({
+            ...sampleState(session.sample),
+            ...(options.includeFilters
+              ? { exploreProjection: filter ?? {} }
+              : {}),
+            selection: session.view.selection,
+            camera: memory
+              ? {
+                  x: memory.camera.x,
+                  y: memory.camera.y,
+                  zoom: memory.camera.scale,
+                }
+              : { x: 0, y: 0, zoom: 1 },
+            pins:
+              memory?.positions.filter((p) => p.pinned).map((p) => p.id) ?? [],
+            positions:
+              memory?.positions.map(({ id, x, y }) => ({ id, x, y })) ?? [],
+          });
+          const id = identity(key);
+          const existing = p.getState().tabs.find((tab) => tab.key === id);
+          if (!existing?.restored) {
+            failure = "unavailable";
+            return;
+          }
+          await p.activate(id);
+          if (active !== key || edits !== edit || generation !== activation) {
+            failure = "busy";
+            return;
+          }
+          p.edit(id, { name: session.name, state, source: "sample" });
+          await p.save(id);
           failure = p.getState().failure;
+          if (
+            !failure &&
+            active === key &&
+            edits === edit &&
+            generation === activation
+          ) {
+            // Include closed and unvisited catalog IDs; persistence never deletes.
+            p.reorder(open.map(identity));
+            await p.persistLayout();
+            failure = p.getState().failure;
+            if (!failure) navigationFailure = null;
+          }
+        } catch (error) {
+          failure = error instanceof TabFailure ? error.kind : "unavailable";
+        } finally {
+          failures.set(owner, failure);
         }
-      } catch (error) {
-        failure = error instanceof TabFailure ? error.kind : "unavailable";
-      } finally {
-        failures.set(owner, failure);
-      }
+      });
     },
     current,
     history,
@@ -516,7 +606,11 @@ export function createSampleTabs(
       touch(key);
     },
     /** Full canonical graph only: evidence projections must not own placement. */
-    scene(key: string, source: InvestigationView["mode"]) {
+    scene(
+      key: string,
+      source: InvestigationView["mode"],
+      onDirty?: () => void,
+    ) {
       const session = current(key);
       if (key !== active || source !== session.view.mode)
         throw new TabFailure({ kind: "validation" });
@@ -584,7 +678,7 @@ export function createSampleTabs(
             owner.snapshot = snapshot;
             // The renderer emits its initial geometry on mount. That baseline
             // must not cancel metadata restore or mark a saved view dirty.
-            if (previous) touch(key);
+            if (previous && touch(key)) onDirty?.();
           }
         },
       };
@@ -604,7 +698,7 @@ export function createSampleTabs(
           ...state,
           active,
           open: [...open],
-          failure: failures.get(active) ?? null,
+          failure: failures.get(active) ?? navigationFailure,
           tabs: [...sessions.values()].map((session) => {
             const tab = state.tabs.find(
               (tab) => tab.key === identities.get(session.key),

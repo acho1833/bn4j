@@ -182,7 +182,7 @@ function ActiveInvestigation({
     detailsTrigger.current?.focus();
   }
   const graph = mode === "sample" ? sample : state.graph;
-  const { sceneState } = tabs.scene(session.key, mode);
+  const { sceneState } = tabs.scene(session.key, mode, onRefresh);
   const draft = tabs.draft(session.key, mode);
   const localFilters = tabs.filter(session.key, mode);
   const scope: NeighborhoodScope | null =
