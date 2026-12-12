@@ -84,8 +84,8 @@ export function createLiveQuery(client: ReadClient) {
     previous?.controller.abort();
     if (state.status === "loading") state = { ...state, status: "cancelled" };
   }
-  function setScope(scope: NeighborhoodScope) {
-    const key = keyOf(scope);
+  function setScope(scope: NeighborhoodScope | null) {
+    const key = scope ? keyOf(scope) : null;
     if (key !== scopeKey) {
       cancel();
       cursors.clear();

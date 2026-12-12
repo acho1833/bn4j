@@ -18,6 +18,7 @@ import {
   initialPositions,
   moveNode,
   overlaps,
+  reconcilePositions,
 } from "./scene";
 
 const limits = { minScale: 0.2, maxScale: 4 };
@@ -32,7 +33,11 @@ export function WorkspaceScene({
   onSelectionChange: (value: EntitySelection | null) => void;
   theme: string;
 }) {
-  const [nodes, setNodes] = useState(() => initialPositions(graph));
+  const [positions, setNodes] = useState(() => initialPositions(graph));
+  const nodes = useMemo(() => {
+    const visibleIds = new Set(graph.nodes.map((node) => node.id));
+    return positions.filter((node) => visibleIds.has(node.id));
+  }, [graph, positions]);
   const [camera, setCamera] = useState<Viewport>({ x: 270, y: 260, scale: 1 });
   const [size, setSize] = useState({ width: 600, height: 500 });
   const [failure, setFailure] = useState(false);
@@ -54,7 +59,7 @@ export function WorkspaceScene({
       ? nodes.find((node) => node.id === selection.id)
       : undefined;
   useEffect(() => {
-    setNodes(initialPositions(graph));
+    setNodes((current) => reconcilePositions(graph, current));
   }, [graph]);
   useEffect(() => {
     const element = canvas.current;
@@ -241,9 +246,10 @@ export function WorkspaceScene({
         <canvas
           ref={canvas}
           tabIndex={0}
-          aria-label="Interactive sample graph"
+          aria-label="Interactive graph"
           aria-describedby="scene-help"
           data-camera={JSON.stringify(camera)}
+          data-positions={JSON.stringify(nodes)}
           onKeyDown={(event) => {
             const delta: Record<string, Point> = {
               ArrowLeft: { x: -20, y: 0 },
@@ -359,8 +365,9 @@ export function WorkspaceScene({
         )}
       </div>
       <p id="scene-help" className="scene-help">
-        Drag background to pan · wheel to zoom at cursor · arrows pan · F fits ·
-        select via entity list · Shift + arrows move selected node · P pins
+        Click to inspect · drag node to move · drag background to pan · wheel to
+        zoom at cursor · arrows pan · F fits · select via entity list · Shift +
+        arrows move selected node · P pins
       </p>
       <fieldset className="scene-toolbar" aria-label="Selected node controls">
         <span>

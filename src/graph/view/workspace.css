@@ -116,6 +116,69 @@
 }
 .workspace-footer {
   padding: 12px 0;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.query-summary {
+  flex-wrap: wrap;
+}
+.query-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.query-actions label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+.query-actions input,
+.query-actions select {
+  color: var(--foreground);
+  background: var(--background);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 6px;
+  max-width: 100%;
+}
+.query-actions input[type="number"] {
+  width: 70px;
+}
+.read-controls,
+.read-status,
+.workspace-jumps {
+  width: 100%;
+  font-size: 12px;
+  margin: 0;
+}
+.read-controls summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding: 6px 0;
+}
+.read-controls p {
+  line-height: 1.6;
+}
+.read-controls pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--background);
+  padding: 10px;
+  border-radius: var(--radius);
+}
+.workspace-jumps {
+  display: flex;
+  gap: 16px;
+}
+.workspace-jumps a {
+  text-decoration: underline;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .read-status {
+    transition: color 120ms ease;
+  }
 }
 @media (max-width: 1100px) {
   .investigation.with-inspector {

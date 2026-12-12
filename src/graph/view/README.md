@@ -4,8 +4,10 @@
 `onSelectionChange`, and the active theme name. Camera, placement and pins remain
 local to the scene, separate from selection. Inspector expansion changes available
 width without changing the camera. Fit is explicit after the first measured mount.
-Replacing the graph currently starts fresh placement; this sample integration is
-not the live-query boundary and does not claim to preserve pins across live pages.
+Graph updates reconcile only new identities against cached positions. Existing
+pins and coordinates survive pages and temporary filtering; the camera never
+fits implicitly after its first measured mount. Sample and live scenes remain
+separate. Explicit Fit graph and Recover free placements remain available.
 
 Canvas2D draws sampled directed curves with distinct lanes, separated endpoint
 arrows, dates and self-loops. Drawing and hit testing share the sampled geometry.
