@@ -153,6 +153,16 @@ export function createPropertyEditor(options: {
   let reconciling = false;
   let cleanupFault = false;
   let closed = false;
+  const outstanding = new Set<Promise<unknown>>();
+  let closing: Promise<void> | undefined;
+  const own = <T>(task: Promise<T>): Promise<T> => {
+    outstanding.add(task);
+    const settled = () => {
+      outstanding.delete(task);
+    };
+    void task.then(settled, settled);
+    return task;
+  };
   // An uncertain commit permanently quarantines this service. A new review cannot silently retry it.
   let uncertain: { draft: Draft; scope: string; review: Review } | undefined;
   const authority = () => {
@@ -199,10 +209,10 @@ export function createPropertyEditor(options: {
     cleanupFault ||= failed;
     return failed;
   };
-  const effect = <T>(f: () => Promise<T>) =>
+  const effect = <T>(f: () => Promise<T>, owned = true) =>
     Effect.uninterruptible(
       Effect.tryPromise({
-        try: f,
+        try: () => (owned ? own(f()) : f()),
         catch: (e) => {
           const error = sanitize(e);
           return cleanupFault
@@ -272,7 +282,12 @@ export function createPropertyEditor(options: {
               () => {
                 if (pending === p) {
                   pending = undefined;
-                  void cleanup(p, true);
+                  executing = true;
+                  void own(
+                    cleanup(p, true).finally(() => {
+                      executing = false;
+                    }),
+                  );
                 }
               },
               Math.max(0, expiresAt - Date.now()),
@@ -305,6 +320,7 @@ export function createPropertyEditor(options: {
       effect(async () => {
         const a = authority();
         const confirmation = decode(Confirmation, input);
+        if (cleanupFault) return fail("unavailable");
         const p = pending;
         if (!p || p.review.token !== confirmation.token) return fail("replay");
         if (p.scope !== a.scope || p.review.digest !== confirmation.digest)
@@ -314,7 +330,7 @@ export function createPropertyEditor(options: {
         executing = true;
         clearTimeout(p.timer);
         let committing = false;
-        let committed = false;
+        let cleanupFailed = false;
         try {
           if (Date.now() >= p.review.expiresAt) return fail("expired");
           const d = p.draft;
@@ -349,7 +365,6 @@ export function createPropertyEditor(options: {
             return fail("reload");
           committing = true;
           await p.tx.commit();
-          committed = true;
         } catch (e) {
           if (committing) {
             uncertain = { draft: p.draft, scope: p.scope, review: p.review };
@@ -357,13 +372,13 @@ export function createPropertyEditor(options: {
           }
           throw e;
         } finally {
-          if (!committed) await cleanup(p, !committing);
+          cleanupFailed = await cleanup(p, !committing);
           executing = false;
         }
         return {
           outcome: "committed",
           review: p.review,
-          cleanupFailed: await cleanup(p, false),
+          cleanupFailed,
         };
       }),
     /** Observation only: a new transaction cannot prove original identity or resolve an unknown acknowledgement.
@@ -385,6 +400,7 @@ export function createPropertyEditor(options: {
         if (!u || token.token !== u.review.token || u.scope !== a.scope)
           return fail("unauthorized");
         if (reconciling || executing || opening || pending) return fail("busy");
+        if (cleanupFault) return fail("unavailable");
         reconciling = true;
         let session: Session | undefined;
         let tx: Tx | undefined;
@@ -410,31 +426,41 @@ export function createPropertyEditor(options: {
                   : "other",
           };
         } finally {
-          reconciling = false;
-          if (session) {
-            if (tx) {
-              if (await cleanup({ tx, session }, true)) fail("unavailable");
-            } else {
-              try {
-                await session.close();
-              } catch {
-                cleanupFault = true;
-                fail("unavailable");
+          try {
+            if (session) {
+              if (tx) {
+                if (await cleanup({ tx, session }, true)) fail("unavailable");
+              } else {
+                try {
+                  await session.close();
+                } catch {
+                  cleanupFault = true;
+                  fail("unavailable");
+                }
               }
             }
+            // A return from the try is released only after cleanup and this final check.
+            if (authority().scope !== u.scope) fail("unauthorized");
+          } finally {
+            reconciling = false;
           }
         }
       }),
     close: (): Effect.Effect<void, EditFailure> =>
-      effect(async () => {
+      effect(() => {
         closed = true;
-        const p = pending;
-        pending = undefined;
-        if (p) {
-          clearTimeout(p.timer);
-          if (await cleanup(p, true)) return fail("unavailable");
-        }
-        if (cleanupFault) return fail("unavailable");
-      }),
+        closing ??= (async () => {
+          const p = pending;
+          pending = undefined;
+          if (p) {
+            clearTimeout(p.timer);
+            own(cleanup(p, true));
+          }
+          // Rejections belong to their original operation; disposal reports cleanup faults.
+          while (outstanding.size) await Promise.allSettled([...outstanding]);
+          if (cleanupFault) return fail("unavailable");
+        })();
+        return closing;
+      }, false),
   };
 }

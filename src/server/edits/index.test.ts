@@ -39,15 +39,18 @@ function fixture(enabled = true) {
   let writeFailure = false;
   const queries: string[] = [];
   const sessions: string[] = [];
+  const driverClose = vi.fn(async () => {});
   const rollback = vi.fn(async () => {
     working = { ...stored };
   });
   const close = vi.fn(async () => {});
+  const read = vi.fn(async () => {});
   const commit = vi.fn(async () => {
     stored = { ...working };
     if (commitFailure) throw Error("secret credential in driver error");
   });
   const driver = {
+    close: driverClose,
     session: (config: { defaultAccessMode: string }) => {
       sessions.push(config.defaultAccessMode);
       working = { ...stored };
@@ -57,6 +60,7 @@ function fixture(enabled = true) {
           rollback,
           commit,
           run: async (query: string, params: Record<string, unknown>) => {
+            await read();
             queries.push(query);
             if (query.includes(" = $after")) {
               if (writeFailure) throw Error("secret");
@@ -90,12 +94,17 @@ function fixture(enabled = true) {
     commit,
     rollback,
     close,
+    read,
+    driverClose,
     stored: () => stored,
     scope: (patch: Partial<Authority>) => {
       authority = { ...authority, ...patch };
     },
     conflict: () => {
       stored.name = "Conflict";
+    },
+    restore: () => {
+      stored.name = "Before";
     },
     ambiguous: () => {
       count = 2;
@@ -124,6 +133,239 @@ async function failure(
   expect(JSON.stringify(result)).not.toContain("secret");
 }
 afterEach(() => vi.useRealTimers());
+function gate() {
+  let release!: () => void;
+  let enter!: () => void;
+  const entered = new Promise<void>((resolve) => {
+    enter = resolve;
+  });
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return {
+    entered,
+    release,
+    wait: async () => {
+      enter();
+      await held;
+    },
+  };
+}
+const confirmation = (r: { token: string; digest: string }) => ({
+  token: r.token,
+  digest: r.digest,
+  confirmed: true,
+});
+describe("owned edit lifecycle", () => {
+  it("admits another review only after successful cleanup settles", async () => {
+    const f = fixture();
+    const r = await run(f.editor.preview(draft));
+    const g = gate();
+    f.close.mockImplementationOnce(g.wait);
+    const operation = run(f.editor.commit(confirmation(r)));
+    await g.entered;
+    try {
+      await failure(f.editor.preview(draft), "busy");
+    } finally {
+      g.release();
+      await operation;
+    }
+    const next = await run(f.editor.preview(draft));
+    expect(await run(f.editor.commit(confirmation(next)))).toMatchObject({
+      outcome: "committed",
+      cleanupFailed: false,
+    });
+    expect(f.commit).toHaveBeenCalledTimes(2);
+    expect(f.rollback).not.toHaveBeenCalled();
+    await run(f.editor.close());
+  });
+  for (const expires of [false, true])
+    it(`keeps cleanup busy and latches faults (expiry=${expires})`, async () => {
+      if (expires) vi.useFakeTimers();
+      const f = fixture();
+      const r = await run(f.editor.preview(draft));
+      const g = gate();
+      f.close.mockImplementationOnce(async () => {
+        await g.wait();
+        throw Error("secret");
+      });
+      const operation = expires
+        ? undefined
+        : run(f.editor.commit(confirmation(r)));
+      if (expires) await vi.advanceTimersByTimeAsync(10001);
+      await g.entered;
+      try {
+        await failure(f.editor.preview(draft), "busy");
+      } finally {
+        g.release();
+      }
+      if (operation)
+        expect(await operation).toMatchObject({
+          outcome: "committed",
+          cleanupFailed: true,
+        });
+      if (operation) {
+        await failure(f.editor.preview(draft), "unavailable");
+        await failure(f.editor.commit(confirmation(r)), "unavailable");
+      }
+      await failure(f.editor.close(), "unavailable");
+      expect(f.commit).toHaveBeenCalledTimes(expires ? 0 : 1);
+      expect(f.sessions).toHaveLength(1);
+    });
+  for (const lost of [false, true])
+    it(`close drains acknowledgement and cleanup (lost=${lost})`, async () => {
+      const f = fixture();
+      const r = await run(f.editor.preview(draft));
+      const ack = gate(),
+        cleanup = gate();
+      f.commit.mockImplementationOnce(async () => {
+        await ack.wait();
+        if (lost) throw Error("secret");
+      });
+      f.close.mockImplementationOnce(cleanup.wait);
+      const commit = run(Effect.result(f.editor.commit(confirmation(r))));
+      await ack.entered;
+      let disposed = false;
+      const first = run(f.editor.close()).then(() => {
+        disposed = true;
+      });
+      const second = run(f.editor.close());
+      try {
+        await failure(f.editor.preview(draft), "disabled");
+        expect(disposed).toBe(false);
+        ack.release();
+        await cleanup.entered;
+        await failure(f.editor.preview(draft), "disabled");
+        expect(disposed).toBe(false);
+      } finally {
+        ack.release();
+        cleanup.release();
+        await Promise.all([commit, first, second]);
+      }
+      const result = await commit;
+      expect(result).toMatchObject(
+        lost
+          ? { _tag: "Failure", failure: { kind: "unknown" } }
+          : { _tag: "Success", success: { outcome: "committed" } },
+      );
+      expect(f.commit).toHaveBeenCalledTimes(1);
+      expect(f.rollback).not.toHaveBeenCalled();
+      expect(f.close).toHaveBeenCalledTimes(1);
+      expect(f.driverClose).not.toHaveBeenCalled();
+    });
+  for (const stage of ["preview", "rollback", "expiry"] as const)
+    it(`close drains ${stage}`, async () => {
+      const f = fixture();
+      const g = gate();
+      if (stage === "expiry") vi.useFakeTimers();
+      let preview: Promise<unknown> | undefined;
+      if (stage === "preview") {
+        f.read.mockImplementationOnce(g.wait);
+        preview = run(Effect.result(f.editor.preview(draft)));
+      } else {
+        await run(f.editor.preview(draft));
+        f.rollback.mockImplementationOnce(g.wait);
+      }
+      if (stage === "expiry") await vi.advanceTimersByTimeAsync(10001);
+      let disposed = false;
+      const first = run(f.editor.close()).then(() => {
+        disposed = true;
+      });
+      await g.entered;
+      const second = run(f.editor.close());
+      try {
+        await failure(f.editor.preview(draft), "disabled");
+        expect(disposed).toBe(false);
+      } finally {
+        g.release();
+        await Promise.all([preview, first, second]);
+      }
+      expect(f.rollback).toHaveBeenCalledTimes(1);
+      expect(f.close).toHaveBeenCalledTimes(1);
+    });
+  for (const stage of ["read", "close"] as const)
+    for (const change of ["unchanged", "scope", "revoke", "dispose"] as const)
+      it(`withholds stale reconciliation at ${stage} after ${change}`, async () => {
+        const f = fixture();
+        const r = await run(f.editor.preview(draft));
+        f.loseAck();
+        await failure(f.editor.commit(confirmation(r)), "unknown");
+        const g = gate();
+        f[stage].mockImplementationOnce(g.wait);
+        const observation = run(
+          Effect.result(f.editor.reconcile({ token: r.token })),
+        );
+        await g.entered;
+        if (change === "scope") f.scope({ workspace: "tab2", revision: "2" });
+        if (change === "revoke") f.scope({ canWrite: false, revision: "2" });
+        const closing =
+          change === "dispose" ? run(f.editor.close()) : undefined;
+        g.release();
+        const result = await observation;
+        await closing;
+        try {
+          expect(result).toMatchObject(
+            change === "unchanged"
+              ? {
+                  _tag: "Success",
+                  success: { outcome: "unknown", observed: "after" },
+                }
+              : {
+                  _tag: "Failure",
+                  failure: {
+                    kind:
+                      change === "scope"
+                        ? "unauthorized"
+                        : change === "revoke"
+                          ? "unauthorized"
+                          : "disabled",
+                  },
+                },
+          );
+          if (change === "unchanged")
+            await failure(f.editor.preview(draft), "unknown");
+          expect(f.commit).toHaveBeenCalledTimes(1);
+          expect(f.queries.filter((q) => q.includes(" = $after"))).toHaveLength(
+            1,
+          );
+          expect(f.rollback).toHaveBeenCalledTimes(1);
+          expect(f.close).toHaveBeenCalledTimes(2);
+        } finally {
+          await run(f.editor.close());
+        }
+      });
+  for (const observed of ["before", "other", "missing-or-ambiguous"] as const)
+    for (const changed of [false, true])
+      it(`rechecks ${observed} after cleanup (scope changed=${changed})`, async () => {
+        const f = fixture();
+        const r = await run(f.editor.preview(draft));
+        f.loseAck();
+        await failure(f.editor.commit(confirmation(r)), "unknown");
+        if (observed === "before") f.restore();
+        else if (observed === "other") f.conflict();
+        else f.deleted();
+        const g = gate();
+        f.close.mockImplementationOnce(g.wait);
+        const observation = run(
+          Effect.result(f.editor.reconcile({ token: r.token })),
+        );
+        await g.entered;
+        if (changed) f.scope({ revision: "2" });
+        g.release();
+        try {
+          expect(await observation).toMatchObject(
+            changed
+              ? { _tag: "Failure", failure: { kind: "unauthorized" } }
+              : { _tag: "Success", success: { outcome: "unknown", observed } },
+          );
+          expect(f.commit).toHaveBeenCalledTimes(1);
+          expect(f.rollback).toHaveBeenCalledTimes(1);
+          if (!changed) await failure(f.editor.preview(draft), "unknown");
+        } finally {
+          await run(f.editor.close());
+        }
+      });
+});
 describe("disabled internal property editing", () => {
   it("produces a no-op review without writing and closes it without committing", async () => {
     const f = fixture();
