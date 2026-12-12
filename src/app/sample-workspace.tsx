@@ -1,7 +1,7 @@
 "use client";
 
 import { createTRPCClient, httpLink } from "@trpc/client";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { CatalogPanel } from "../graph/catalog/panel";
 import { nodeCaption as sourceName } from "../graph/inspector/caption";
@@ -10,13 +10,11 @@ import { GraphWorkspace } from "../graph/inspector/workspace";
 import type { Graph } from "../graph/model";
 import type { NeighborhoodScope } from "../graph/query";
 import { ReadDiagnostics } from "../graph/query/read-diagnostics";
-import {
-  createWorkspaceQuery,
-  scopeIdentity,
-  type WorkspaceRequest,
-} from "../graph/query/workspace";
+import { scopeIdentity, type WorkspaceRequest } from "../graph/query/workspace";
 import { WorkspaceScene } from "../graph/view/workspace-scene";
+import { WorkspaceTabStrip } from "../graph/workspaces/tab-strip";
 import type { AppRouter } from "../server/router";
+import { createSampleTabs } from "./sample-tabs";
 import "../graph/view/workspace.css";
 
 function describe(request: WorkspaceRequest | null, graph: Graph) {
@@ -30,17 +28,89 @@ export function SampleWorkspace({ sample }: { sample: Graph }) {
   const [client] = useState(() =>
     createTRPCClient<AppRouter>({ links: [httpLink({ url: "/api/trpc" })] }),
   );
-  const [live] = useState(() => createWorkspaceQuery(client));
-  const [state, setState] = useState(live.getState);
-  const [mode, setMode] = useState<"sample" | "live">("sample");
-  const [selection, setSelection] = useState<EntitySelection | null>(null);
+  const [tabs] = useState(() => createSampleTabs(sample, client));
+  const [tabState, setTabState] = useState(tabs.summary);
   const [theme, setTheme] = useState<"light" | "dark">("dark");
-  const [direction, setDirection] =
-    useState<NeighborhoodScope["direction"]>("both");
-  const [relationshipType, setRelationshipType] = useState("");
-  const [limit, setLimit] = useState(25);
+  const refresh = useCallback(() => setTabState(tabs.summary()), [tabs]);
+  return (
+    <main className="workspace" data-theme={theme}>
+      <WorkspaceTabStrip
+        controller={tabs.controller}
+        state={tabState}
+        onRefresh={refresh}
+        panelId="active-investigation"
+      />
+      <p className="workspace-session-notice">
+        Session drafts only · closing a tab keeps its investigation until
+        reload. Camera, pins, placements and inspector filters reset when
+        switching. Saving and offline restore are not available yet.
+      </p>
+      <section
+        id="active-investigation"
+        aria-label={`Active workspace: ${tabs.current().name}`}
+      >
+        <ActiveInvestigation
+          key={tabState.active}
+          tabs={tabs}
+          client={client}
+          theme={theme}
+          setTheme={setTheme}
+          onRefresh={refresh}
+        />
+      </section>
+    </main>
+  );
+}
+
+function ActiveInvestigation({
+  tabs,
+  client,
+  theme,
+  setTheme,
+  onRefresh,
+}: {
+  tabs: ReturnType<typeof createSampleTabs>;
+  client: ReturnType<typeof createTRPCClient<AppRouter>>;
+  theme: "light" | "dark";
+  setTheme: (theme: "light" | "dark") => void;
+  onRefresh: () => void;
+}) {
+  const [session] = useState(tabs.current);
+  const { sample, live } = session;
+  const [state, setState] = useState(live.getState);
+  const [mode, setMode] = useState(session.view.mode);
+  const [selection, setSelection] = useState<EntitySelection | null>(
+    session.view.selection,
+  );
+  const [direction, setDirection] = useState<NeighborhoodScope["direction"]>(
+    session.view.direction,
+  );
+  const [relationshipType, setRelationshipType] = useState(
+    session.view.relationshipType,
+  );
+  const [limit, setLimit] = useState(session.view.limit);
   const [loadingVisible, setLoadingVisible] = useState(false);
-  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(session.view.detailsOpen);
+  useEffect(() => {
+    session.view = {
+      mode,
+      selection,
+      direction,
+      relationshipType,
+      limit,
+      detailsOpen,
+    };
+    onRefresh();
+  }, [
+    session,
+    mode,
+    selection,
+    direction,
+    relationshipType,
+    limit,
+    detailsOpen,
+    onRefresh,
+  ]);
   const detailsTrigger = useRef<HTMLButtonElement>(null);
   function closeDetails() {
     setDetailsOpen(false);
@@ -97,20 +167,14 @@ export function SampleWorkspace({ sample }: { sample: Graph }) {
     );
   }
   async function run(request: WorkspaceRequest) {
-    const prior = live.getState().result;
-    const pending = live.run(request);
+    const pending = tabs.run(session.key, request);
     setState(live.getState());
-    await pending;
+    if (!(await pending)) return;
     const next = live.getState();
     setState(next);
-    if (
-      next.status === "success" &&
-      next.result !== prior &&
-      mode === "sample"
-    ) {
-      setMode("live");
-      setSelection(null);
-    }
+    setMode(session.view.mode);
+    setSelection(session.view.selection);
+    onRefresh();
   }
   const status =
     mode === "sample" &&
@@ -135,7 +199,7 @@ export function SampleWorkspace({ sample }: { sample: Graph }) {
     ...new Set(graph.relationships.map((edge) => edge.type)),
   ].sort();
   return (
-    <main className="workspace" data-theme={theme}>
+    <>
       <header className="topbar">
         <a href="#main-workspace" className="brand">
           <span className="brand-mark" aria-hidden="true">
@@ -250,7 +314,7 @@ export function SampleWorkspace({ sample }: { sample: Graph }) {
             aria-controls="query-details"
             onClick={() => setDetailsOpen(!detailsOpen)}
           >
-            Query details
+            Filters & Cypher · Query details
           </Button>
         </nav>
         <ReadDiagnostics
@@ -486,6 +550,6 @@ export function SampleWorkspace({ sample }: { sample: Graph }) {
             : "Live investigation · Read-only server presets"}
         </span>
       </footer>
-    </main>
+    </>
   );
 }

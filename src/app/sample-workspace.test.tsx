@@ -6,23 +6,25 @@ import { SampleWorkspace } from "./sample-workspace";
 
 const initialSelection = vi.hoisted(() => ({ id: "", consumed: false }));
 
-// Seed the workspace's first nullable state (selection) for static query-strip
-// coverage. Effects, clicks and focus behavior remain browser verification gates.
-vi.mock("react", async (importOriginal) => {
-  const react = await importOriginal<typeof import("react")>();
+// Seed the active investigation at its owner boundary. Nullable state in the
+// sibling tab strip must not consume the selection fixture. Effects, clicks and
+// focus behavior remain browser verification gates.
+vi.mock("./sample-tabs", async (importOriginal) => {
+  const original = await importOriginal<typeof import("./sample-tabs")>();
   return {
-    ...react,
-    useState: <T,>(initial: T | (() => T)) => {
-      let seeded = initial;
-      if (
-        initial === null &&
-        initialSelection.id &&
-        !initialSelection.consumed
-      ) {
+    ...original,
+    createSampleTabs: (
+      ...args: Parameters<typeof original.createSampleTabs>
+    ) => {
+      const tabs = original.createSampleTabs(...args);
+      if (initialSelection.id && !initialSelection.consumed) {
         initialSelection.consumed = true;
-        seeded = { kind: "node", id: initialSelection.id } as T;
+        tabs.current().view.selection = {
+          kind: "node",
+          id: initialSelection.id,
+        };
       }
-      return react.useState(seeded);
+      return tabs;
     },
   };
 });
@@ -61,6 +63,10 @@ const graph: Graph = {
 
 it("composes compact details, catalog and diagnostics without losing entity identity", () => {
   const html = renderToStaticMarkup(<SampleWorkspace sample={graph} />);
+  expect(html).toContain('aria-label="Open workspaces"');
+  expect(html).toContain("New workspace");
+  expect(html).toContain('aria-label="Active workspace: Explore"');
+  expect(html).toContain("Session drafts only");
   expect(html).toContain('aria-controls="query-details"');
   expect(html).toContain('aria-expanded="false"');
   expect(html).toContain('aria-label="Query details" hidden=""');
