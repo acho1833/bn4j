@@ -40,6 +40,19 @@ export function EvidencePanel({
     setMetric(next);
     if (details.current) details.current.open = true;
     table.current?.focus({ preventScroll: true });
+    if (details.current && table.current) {
+      const viewportTop =
+        details.current.getBoundingClientRect().top + details.current.clientTop;
+      const bounds = table.current.getBoundingClientRect();
+      if (
+        bounds.top < viewportTop ||
+        bounds.bottom > viewportTop + details.current.clientHeight
+      ) {
+        // Reveal focus inside this scroller without moving the page or canvas.
+        // Direct scrolling is immediate, including with reduced motion enabled.
+        details.current.scrollTop += bounds.top - viewportTop - 4;
+      }
+    }
   }
   return (
     <div className="evidence-panel">

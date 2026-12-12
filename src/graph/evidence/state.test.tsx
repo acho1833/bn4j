@@ -302,8 +302,17 @@ describe("loaded evidence adapter and controls", () => {
     );
     if (!details || !table) throw Error("Missing evidence disclosure");
     const focus = vi.fn();
-    (details?.props.ref as { current: unknown }).current = { open: false };
-    (table?.props.ref as { current: unknown }).current = { focus };
+    (details?.props.ref as { current: unknown }).current = {
+      open: false,
+      scrollTop: 0,
+      clientTop: 0,
+      clientHeight: 260,
+      getBoundingClientRect: () => ({ top: 268 }),
+    };
+    (table?.props.ref as { current: unknown }).current = {
+      focus,
+      getBoundingClientRect: () => ({ top: 540, bottom: 690 }),
+    };
     const counts = elements(tree).filter(
       (element) => element.props["aria-controls"] === "evidence-test",
     );
@@ -342,5 +351,58 @@ describe("loaded evidence adapter and controls", () => {
     if (!clear) throw Error("Missing clear control");
     (clear.props.onClick as () => void)();
     expect(filter).toEqual({});
+  });
+
+  it("reveals clipped keyboard count contributions only inside the disclosure on every activation", () => {
+    const onSelectionChange = vi.fn();
+    const tree = EvidencePanel({
+      graph,
+      projection: loadedEvidence(graph, "partial", {
+        relationshipType: "KNOWS",
+      }),
+      filter: { relationshipType: "KNOWS" },
+      onFilterChange: vi.fn(),
+      selection: { kind: "relationship", id: "r23" },
+      onSelectionChange,
+    });
+    const details = elements(tree).find(
+      (element) => element.type === "details",
+    );
+    const table = elements(tree).find(
+      (element) => element.props.className === "evidence-table",
+    );
+    if (!details || !table) throw Error("Missing evidence disclosure");
+    // Recorded 390×844 clipping geometry; layout itself needs rendered QA.
+    const scroller = {
+      open: false,
+      scrollTop: 0,
+      clientTop: 0,
+      clientHeight: 260,
+      getBoundingClientRect: () => ({ top: 268 }),
+    };
+    const focus = vi.fn();
+    const contribution = {
+      focus,
+      getBoundingClientRect: () => ({
+        top: 540 - scroller.scrollTop,
+        bottom: 690 - scroller.scrollTop,
+      }),
+    };
+    (details.props.ref as { current: unknown }).current = scroller;
+    (table.props.ref as { current: unknown }).current = contribution;
+    const counts = elements(tree).filter(
+      (element) => element.props["aria-controls"] === "evidence-test",
+    );
+    // Native buttons dispatch onClick for keyboard activation, including repeats.
+    for (const count of [...counts, counts[0]]) {
+      scroller.scrollTop = 0;
+      (count.props.onClick as () => void)();
+      expect(scroller.open).toBe(true);
+      expect(focus).toHaveBeenLastCalledWith({ preventScroll: true });
+      expect(contribution.getBoundingClientRect().top).toBeGreaterThan(268);
+      expect(contribution.getBoundingClientRect().bottom).toBeLessThan(528);
+    }
+    expect(focus).toHaveBeenCalledTimes(4);
+    expect(onSelectionChange).not.toHaveBeenCalled();
   });
 });
