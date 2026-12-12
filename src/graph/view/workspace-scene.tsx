@@ -10,8 +10,17 @@ import {
   zoomAt,
 } from "../geometry";
 import type { EntitySelection } from "../inspector/selection";
-import type { Graph } from "../model";
+import type { Graph, GraphRelationship } from "../model";
 import { paintScene } from "./canvas";
+import {
+  type ResultScope,
+  relationshipDetail,
+  scopeCaption,
+} from "./relationship-detail";
+import {
+  type RelationshipGroup,
+  RelationshipGroups,
+} from "./relationship-groups";
 import {
   edgePaths,
   hitEdge,
@@ -27,11 +36,14 @@ export function WorkspaceScene({
   selection,
   onSelectionChange,
   theme,
+  resultScope,
 }: {
   graph: Graph;
   selection: EntitySelection | null;
   onSelectionChange: (value: EntitySelection | null) => void;
   theme: string;
+  /** Loaded projection metadata; no inference about database totals. */
+  resultScope?: ResultScope;
 }) {
   const [positions, setNodes] = useState(() => initialPositions(graph));
   const nodes = useMemo(() => {
@@ -52,7 +64,41 @@ export function WorkspaceScene({
     nodeId?: string;
     moved: boolean;
   } | null>(null);
-  const paths = useMemo(() => edgePaths(graph, nodes), [graph, nodes]);
+  const grouping = useMemo(
+    () => new RelationshipGroups(graph.relationships),
+    [graph.relationships],
+  );
+  const paths = useMemo(
+    () => edgePaths(graph, nodes, grouping),
+    [graph, nodes, grouping],
+  );
+  const detailHistory = useRef<ReadonlySet<RelationshipGroup>>(new Set());
+  const detail = useMemo(
+    () =>
+      relationshipDetail(grouping, paths, camera.scale, detailHistory.current),
+    [grouping, paths, camera.scale],
+  );
+  useEffect(() => {
+    detailHistory.current = detail.expanded;
+  }, [detail]);
+  const [bundle, setBundle] = useState<readonly GraphRelationship[] | null>(
+    null,
+  );
+  const bundleHeading = useRef<HTMLHeadingElement>(null);
+  const bundleOpener = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    if (bundle) bundleHeading.current?.focus();
+  }, [bundle]);
+  function openRecords(records: readonly GraphRelationship[]) {
+    if (records.length === 1 && records[0])
+      onSelectionChange({ kind: "relationship", id: records[0].id });
+    else setBundle(records);
+  }
+  function closeBundle() {
+    setBundle(null);
+    const opener = bundleOpener.current;
+    (opener?.isConnected ? opener : canvas.current)?.focus();
+  }
   const collisions = overlaps(nodes);
   const selectedNode =
     selection?.kind === "node"
@@ -129,19 +175,27 @@ export function WorkspaceScene({
       context.clearRect(0, 0, size.width, size.height);
       const style = getComputedStyle(element);
       const color = (name: string) => style.getPropertyValue(name).trim();
-      paintScene(context, graph, nodes, camera, selection, {
-        ink: color("--ink"),
-        accent: color("--ring"),
-        surface: color("--popover"),
-        muted: color("--muted-foreground"),
-        edges: [color("--chart-1"), color("--chart-2")],
-        font: style.fontFamily,
-      });
+      paintScene(
+        context,
+        graph,
+        nodes,
+        camera,
+        selection,
+        {
+          ink: color("--ink"),
+          accent: color("--ring"),
+          surface: color("--popover"),
+          muted: color("--muted-foreground"),
+          edges: [color("--chart-1"), color("--chart-2")],
+          font: style.fontFamily,
+        },
+        detail.paths,
+      );
       setFailure(false);
     } catch {
       setFailure(true);
     }
-  }, [graph, nodes, camera, selection, size, theme, attempt]);
+  }, [graph, nodes, camera, selection, size, theme, attempt, detail]);
 
   function fitGraph() {
     const all = [
@@ -332,15 +386,15 @@ export function WorkspaceScene({
             const drag = gesture.current;
             if (drag && !drag.moved && !drag.nodeId) {
               const edgeId = hitEdge(
-                paths,
+                detail.paths,
                 screenToWorld(local(event), camera),
                 12 / camera.scale,
               );
-              onSelectionChange(
-                edgeId === undefined
-                  ? null
-                  : { kind: "relationship", id: edgeId },
-              );
+              const path = detail.paths.find((path) => path.id === edgeId);
+              if (path) {
+                bundleOpener.current = null;
+                openRecords(path.records);
+              } else onSelectionChange(null);
             }
             gesture.current = null;
           }}
@@ -369,6 +423,69 @@ export function WorkspaceScene({
         zoom at cursor · arrows pan · F fits · select via entity list · Shift +
         arrows move selected node · P pins
       </p>
+      <details className="relationship-groups">
+        <summary>
+          Relationship groups · {grouping.groups.length} loaded endpoint pairs
+        </summary>
+        <p>
+          {scopeCaption(resultScope)} Opening a group makes no query. Use the
+          workspace loading controls separately to load more.
+        </p>
+        {detail.paths.map((path) => (
+          <Button
+            key={path.id}
+            variant="outline"
+            onClick={(event) => {
+              bundleOpener.current = event.currentTarget;
+              openRecords(path.records);
+            }}
+          >
+            {path.caption}
+          </Button>
+        ))}
+      </details>
+      {bundle && (
+        <section
+          className="relationship-records"
+          aria-label="Represented relationship records"
+          onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              event.preventDefault();
+              closeBundle();
+            }
+          }}
+        >
+          <h3 ref={bundleHeading} tabIndex={-1}>
+            {bundle.length} represented loaded records
+          </h3>
+          <p>
+            Exact IDs captured when opened; counts exclude records outside this
+            loaded view.
+          </p>
+          {bundle.map((record) => (
+            <Button
+              key={record.id}
+              variant="outline"
+              aria-pressed={
+                selection?.kind === "relationship" && selection.id === record.id
+              }
+              onClick={() =>
+                onSelectionChange({ kind: "relationship", id: record.id })
+              }
+            >
+              {JSON.stringify(record.id)} · {record.type} ·{" "}
+              {JSON.stringify(record.source)} → {JSON.stringify(record.target)}
+              {record.source === record.target ? " · self-loop" : ""}
+              {!grouping.relationship(record.id)
+                ? " · outside current view"
+                : ""}
+            </Button>
+          ))}
+          <Button variant="outline" onClick={closeBundle}>
+            Close represented records
+          </Button>
+        </section>
+      )}
       <fieldset className="scene-toolbar" aria-label="Selected node controls">
         <span>
           {selectedNode
