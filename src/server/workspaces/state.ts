@@ -92,7 +92,7 @@ export function decode<T>(schema: Schema.Codec<T, unknown>, input: unknown): T {
 }
 
 // Inspect before JSON encoding: never invoke accessors/toJSON or coerce driver values.
-function boundedJson(input: unknown): string {
+export function boundedJson(input: unknown): string {
   let count = 0;
   const ancestors = new Set<object>();
   function visit(value: unknown, depth: number): void {

@@ -126,14 +126,12 @@ describe("fixed bounded metadata read", () => {
       });
       try {
         const pending = Effect.runPromise(
-          h
-            .read({ kind: "labels", search: "", limit: 1 }, abort.signal)
-            .pipe(
-              Effect.match({
-                onSuccess: () => "success",
-                onFailure: (error) => error.kind,
-              }),
-            ),
+          h.read({ kind: "labels", search: "", limit: 1 }, abort.signal).pipe(
+            Effect.match({
+              onSuccess: () => "success",
+              onFailure: (error) => error.kind,
+            }),
+          ),
         );
         await ready;
         if (kind === "cancelled") abort.abort();
@@ -167,14 +165,18 @@ describe("fixed bounded metadata read", () => {
   });
   it("routes catalog reads through validation and combined caller cancellation", async () => {
     const h = harness();
-    const caller = createAppRouter(undefined, h.read).createCaller({
+    const caller = createAppRouter(undefined, undefined, h.read).createCaller({
       signal: AbortSignal.abort(),
     });
     await expect(
       caller.catalog({ kind: "labels", search: "", limit: 1 }),
     ).rejects.toThrow("Read failed: cancelled");
     expect(h.connect).not.toHaveBeenCalled();
-    const activeCaller = createAppRouter(undefined, h.read).createCaller({});
+    const activeCaller = createAppRouter(
+      undefined,
+      undefined,
+      h.read,
+    ).createCaller({});
     await expect(
       activeCaller.catalog({ kind: "labels", search: "", limit: 101 }),
     ).rejects.toThrow("Read failed: validation");

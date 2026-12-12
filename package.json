@@ -8,7 +8,8 @@
     "check": "biome check .",
     "typecheck": "tsc --noEmit --incremental",
     "test": "vitest run",
-    "dev": "next dev --turbopack",
+    "dev": "node src/server/local-app.ts",
+    "start": "node src/server/local-app.ts --production",
     "build": "next build --turbopack",
     "e2e": "playwright test"
   },
