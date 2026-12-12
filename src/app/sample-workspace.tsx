@@ -7,6 +7,7 @@ import type { EntitySelection } from "../graph/inspector/selection";
 import { GraphWorkspace } from "../graph/inspector/workspace";
 import type { Graph } from "../graph/model";
 import type { NeighborhoodScope } from "../graph/query";
+import { ReadDiagnostics } from "../graph/query/read-diagnostics";
 import {
   createWorkspaceQuery,
   scopeIdentity,
@@ -236,6 +237,14 @@ export function SampleWorkspace({ sample }: { sample: Graph }) {
           <a href="#entities-heading">Jump to entities</a>
           <a href="#entity-inspector">Jump to details</a>
         </nav>
+        <ReadDiagnostics
+          state={state}
+          displayed={{
+            source: mode,
+            nodes: graph.nodes.length,
+            relationships: graph.relationships.length,
+          }}
+        />
         <details className="read-controls">
           <summary>Filters · selective expansion</summary>
           <p>
