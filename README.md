@@ -28,6 +28,10 @@ A stop does not close your PM chat. Workers check status before edits and integr
 
 At 2% remaining in any reported Codex window, Flow holds dispatch, requests worker stops, preserves worktrees and waits for the last limiting reset. A fresh reading above 2% allows one PM wake to reconcile and continue. Manual pause or stop cancels the timer. Uncertain shutdown or delivery requires inspection. After a restart, check status and Orca worker records, then pause and resume to rearm a running batch. Never assume silence means exit. If the launch receipt was lost, the PM can use `pnpm bn4j reconcile TREE DISPATCH` after confirming the exact match in Orca.
 
+The local Orca recovery schedule runs `node flow/cli.ts recovery-check HOME_ID` every 15 minutes in the main checkout. It verifies matching local worker completion, exit, terminal release, a clean checkout and a bounded Markdown report in the Git common directory. A verified exit frees execution capacity once and appears under `pendingReview` in status. The PM still checks evidence, settles the assignment, and owns independent review and integration. Uncertain exits stay reserved. The command skips on protected holds. It neither launches workers nor resumes Flow.
+
+Progress and recovery reminders appear under `monitorNotice` and on the PM Home item linked to [issue #43](https://github.com/acho1833/bn4j/issues/43). An unconfirmed notice stays visible for reconciliation. It does not change usage or pause state. PR monitoring runs separately every 15 minutes.
+
 ## Delivery
 
 GitHub Issues are authoritative. Use `bash flow/github.sh issue list` or `bash flow/github.sh pr list` for authenticated access. See the PM [batch guide](.agents/skills/bn4j-pm/references/batches.md) and [protected rules](flow/POLICY.md). Execution records live in Git's shared directory in bn4j.sqlite. Do not commit task files, secrets, test output or local databases.

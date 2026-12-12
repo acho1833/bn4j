@@ -54,6 +54,7 @@ export function open(file: string) {
  CREATE TABLE IF NOT EXISTS watch(id INTEGER PRIMARY KEY,token TEXT,reset INTEGER,remaining REAL,observed INTEGER,error TEXT);
  INSERT OR IGNORE INTO watch VALUES(1,'',0,NULL,0,'');
  CREATE TABLE IF NOT EXISTS jobs(issue INTEGER PRIMARY KEY, role TEXT, model TEXT, effort TEXT, tree TEXT UNIQUE, spec TEXT, started INTEGER, updated INTEGER, checkpoint TEXT, dispatch TEXT UNIQUE);
+ CREATE TABLE IF NOT EXISTS handoffs(dispatch TEXT PRIMARY KEY, released INTEGER, evidence TEXT);
  CREATE TABLE IF NOT EXISTS history(at INTEGER, issue INTEGER, event TEXT);`);
   function control() {
     return db.prepare("SELECT * FROM control").get() as {
@@ -62,7 +63,18 @@ export function open(file: string) {
     };
   }
   function jobs() {
-    return db.prepare("SELECT * FROM jobs").all();
+    return db
+      .prepare(
+        "SELECT * FROM jobs WHERE dispatch IS NULL OR dispatch NOT IN (SELECT dispatch FROM handoffs)",
+      )
+      .all();
+  }
+  function pending() {
+    return db
+      .prepare(
+        "SELECT jobs.*,handoffs.released,handoffs.evidence FROM jobs JOIN handoffs USING(dispatch)",
+      )
+      .all();
   }
   function transaction<T>(body: () => T) {
     db.exec("BEGIN IMMEDIATE");
@@ -105,7 +117,7 @@ export function open(file: string) {
         throw Error("Dispatch locked");
       if (
         active.length >= 3 ||
-        active.some((j) => j.issue === job.issue) ||
+        [...active, ...pending()].some((j) => j.issue === job.issue) ||
         active.filter((j) => j.role === job.role).length >=
           (job.role === "dev" ? 2 : 1) ||
         (job.model === astra && active.some((j) => j.model === astra))
@@ -137,11 +149,20 @@ export function open(file: string) {
       !note.trim() ||
       !db
         .prepare(
-          "UPDATE jobs SET checkpoint=?,updated=? WHERE issue=? AND tree=?",
+          "UPDATE jobs SET checkpoint=?,updated=? WHERE issue=? AND tree=? AND (dispatch IS NULL OR dispatch NOT IN (SELECT dispatch FROM handoffs))",
         )
         .run(note, Date.now(), issue, tree).changes
     )
       throw Error("Wrong owner or empty note");
   }
-  return { db, control, jobs, change, reserve, transaction, checkpoint };
+  return {
+    db,
+    control,
+    jobs,
+    pending,
+    change,
+    reserve,
+    transaction,
+    checkpoint,
+  };
 }
