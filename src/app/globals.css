@@ -281,6 +281,16 @@ h2 .muted {
   background: var(--soft);
   border-color: var(--line);
 }
+.view-details {
+  width: 100%;
+  padding: 10px 12px;
+  margin-bottom: 8px;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: var(--soft);
+  color: var(--accent);
+  font-size: 12px;
+}
 .entity-icon {
   display: grid;
   place-items: center;

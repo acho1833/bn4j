@@ -1,6 +1,13 @@
 "use client";
 
-import { type KeyboardEvent, type ReactNode, useRef, useState } from "react";
+import {
+  Fragment,
+  type KeyboardEvent,
+  type ReactNode,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { Button } from "@/components/ui/button";
 import type { Graph } from "../model";
 import { type EntitySelection, resolveSelection } from "./selection";
@@ -25,6 +32,17 @@ export function GraphWorkspace({
     : null;
   const expanded = collapsedKey !== selectionKey;
   const list = useRef<HTMLDivElement | null>(null);
+  const closeButton = useRef<HTMLButtonElement | null>(null);
+  const [revealRequest, setRevealRequest] = useState(0);
+  useLayoutEffect(() => {
+    if (!revealRequest) return;
+    closeButton.current?.focus({ preventScroll: true });
+    const heading = closeButton.current?.closest(".panel-heading");
+    const bounds = heading?.getBoundingClientRect();
+    if (bounds && (bounds.top < 0 || bounds.bottom > window.innerHeight)) {
+      heading?.scrollIntoView({ block: "start", inline: "nearest" });
+    }
+  }, [revealRequest]);
   const resolved = resolveSelection(graph, selection);
   const entries = [
     ...graph.nodes.map((entity) => ({ kind: "node" as const, entity })),
@@ -41,7 +59,11 @@ export function GraphWorkspace({
 
   function close() {
     setCollapsedKey(selectionKey);
-    const buttons = Array.from(list.current?.querySelectorAll("button") ?? []);
+    const buttons = Array.from(
+      list.current?.querySelectorAll<HTMLButtonElement>(
+        "button[data-entity-id]",
+      ) ?? [],
+    );
     const target =
       buttons.find(
         (button) =>
@@ -52,7 +74,11 @@ export function GraphWorkspace({
   }
 
   function navigate(event: KeyboardEvent<HTMLButtonElement>) {
-    const buttons = Array.from(list.current?.querySelectorAll("button") ?? []);
+    const buttons = Array.from(
+      list.current?.querySelectorAll<HTMLButtonElement>(
+        "button[data-entity-id]",
+      ) ?? [],
+    );
     const index = buttons.indexOf(event.currentTarget);
     if (index < 0) return;
     let next: number;
@@ -92,49 +118,64 @@ export function GraphWorkspace({
                 ? entity.labels.join(" · ") || "Unlabelled node"
                 : entity.type;
             return (
-              <Button
-                variant="entity"
-                type="button"
-                key={JSON.stringify([kind, entity.id])}
-                className={`entity-row ${active ? "selected" : ""}`}
-                aria-pressed={active}
-                aria-label={`${kind} ${entity.id}: ${title}`}
-                data-kind={kind}
-                data-entity-id={entity.id}
-                onKeyDown={navigate}
-                onClick={() => {
-                  setCollapsedKey(null);
-                  onSelectionChange({ kind, id: entity.id });
-                }}
-              >
-                <span className={`entity-icon ${kind}`} aria-hidden="true">
-                  {kind === "node" ? "○" : "↗"}
-                </span>
-                <span className="entity-copy">
-                  <span className="entity-title">{title}</span>
-                  <span className="entity-id">
-                    {kind} <code>{JSON.stringify(entity.id)}</code>
+              <Fragment key={JSON.stringify([kind, entity.id])}>
+                <Button
+                  variant="entity"
+                  type="button"
+                  className={`entity-row ${active ? "selected" : ""}`}
+                  aria-pressed={active}
+                  aria-label={`${kind} ${entity.id}: ${title}`}
+                  data-kind={kind}
+                  data-entity-id={entity.id}
+                  onKeyDown={navigate}
+                  onClick={() => {
+                    setCollapsedKey(null);
+                    onSelectionChange({ kind, id: entity.id });
+                  }}
+                >
+                  <span className={`entity-icon ${kind}`} aria-hidden="true">
+                    {kind === "node" ? "○" : "↗"}
                   </span>
-                  {"source" in entity && (
-                    <span className="edge-direction">
-                      <span className="endpoint-names">
-                        {nodeName(entity.source)} → {nodeName(entity.target)}
-                      </span>
-                      <code>{JSON.stringify(entity.source)}</code> →{" "}
-                      <code>{JSON.stringify(entity.target)}</code>
-                      {entity.source === entity.target && " · self-loop"}
-                      <span className="relationship-hint">
-                        {Object.hasOwn(entity.properties, "since")
-                          ? `since ${JSON.stringify(entity.properties.since)}`
-                          : "No since property"}
-                      </span>
+                  <span className="entity-copy">
+                    <span className="entity-title">{title}</span>
+                    <span className="entity-id">
+                      {kind} <code>{JSON.stringify(entity.id)}</code>
                     </span>
-                  )}
-                </span>
-                <span aria-hidden="true" className="row-chevron">
-                  ›
-                </span>
-              </Button>
+                    {"source" in entity && (
+                      <span className="edge-direction">
+                        <span className="endpoint-names">
+                          {nodeName(entity.source)} → {nodeName(entity.target)}
+                        </span>
+                        <code>{JSON.stringify(entity.source)}</code> →{" "}
+                        <code>{JSON.stringify(entity.target)}</code>
+                        {entity.source === entity.target && " · self-loop"}
+                        <span className="relationship-hint">
+                          {Object.hasOwn(entity.properties, "since")
+                            ? `since ${JSON.stringify(entity.properties.since)}`
+                            : "No since property"}
+                        </span>
+                      </span>
+                    )}
+                  </span>
+                  <span aria-hidden="true" className="row-chevron">
+                    ›
+                  </span>
+                </Button>
+                {active && (
+                  <Button
+                    type="button"
+                    className="view-details"
+                    aria-controls="entity-inspector"
+                    aria-expanded={expanded}
+                    onClick={() => {
+                      setCollapsedKey(null);
+                      setRevealRequest((request) => request + 1);
+                    }}
+                  >
+                    View selected details
+                  </Button>
+                )}
+              </Fragment>
             );
           })}
           {!entries.length && (
@@ -192,6 +233,7 @@ export function GraphWorkspace({
 
       {resolved && (
         <aside
+          id="entity-inspector"
           className={`inspector ${expanded ? "" : "collapsed"}`}
           aria-label="Entity inspector"
           onKeyDown={(event) => {
@@ -209,6 +251,7 @@ export function GraphWorkspace({
                   <h2>{resolved.kind === "node" ? "Node" : "Relationship"}</h2>
                 </div>
                 <Button
+                  ref={closeButton}
                   variant="ghost"
                   size="icon"
                   type="button"
