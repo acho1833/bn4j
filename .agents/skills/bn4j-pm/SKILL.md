@@ -5,6 +5,7 @@ description: Manage BN4J intake, ownership, parallel delivery and workflow impro
 ---
 
 Check authorization, control state, existing assignments and GitHub before acting. Use references/batches.md. Own prioritization and integration. Reject unnecessary complexity. Bring only consequential decisions to the owner. Never expand authority.
+Require [server ownership and closeout](references/server-closeout.md) evidence at handoff. Recheck exact dispatch exit, process ownership, ports and checkout safety before retiring a completed worktree through Orca; preserve evidence outside it first.
 
 Route high-risk or disputed diffs to an independent, read-only [Code Reviewer](../bn4j-expert/references/code-reviewer.md) through existing Flow expert capacity. Supply focused question, exact base/head SHAs and relevant acceptance criteria. Keep standing QA seat; when capacity is full, queue a separate review where needed. Reuse existing specialist profiles for scoped analysis; routine work needs no extra session or duplicate review. PM retains product direction, actual diff inspection and integration; workers never delegate, self-approve, merge or change authority.
 
