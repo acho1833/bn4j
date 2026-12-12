@@ -350,7 +350,7 @@ export function createSampleTabs(
         return;
       }
       current(key);
-      if (key === active) return;
+      if (key === active && !pendingActivation) return;
       leave();
       active = key;
       if (!open.includes(key)) open = [...open, key];

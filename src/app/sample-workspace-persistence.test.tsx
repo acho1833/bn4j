@@ -241,6 +241,47 @@ it("keeps a late saved tab reopenable after an intervening edit", async () => {
   expect(tabs.current().name).toBe("B");
 });
 
+it("reselects visible A instead of accepting a pending closed B restore", async () => {
+  const f = fixture([stored("A"), stored("B")]);
+  const tabs = await f.tabs();
+  await tabs.initialize();
+  const a = tabs.current().key;
+  const before = structuredClone([...f.rows]);
+  const delay = deferred<unknown>();
+  const started = deferred<void>();
+  f.overrides.set("workspaces.load", () => {
+    started.resolve();
+    return delay.promise;
+  });
+  const pending = tabs.controller.activate("saved:B");
+  await started.promise;
+  expect(tabs.current().key).toBe(a);
+  await tabs.controller.activate(a);
+  delay.resolve(stored("B"));
+  await pending;
+  expect(tabs.current().key).toBe(a);
+  expect(tabs.summary().open).toEqual([a]);
+  expect(tabs.summary().closed).toContainEqual({ key: "saved:B", name: "B" });
+  expect(f.writes().every((call) => call.path === "workspaces.setLayout")).toBe(
+    true,
+  );
+  expect(f.writes().map((call) => call.input)).toEqual([
+    { ids: ["A", "B"], activeId: "A", expectedRevision: 0 },
+  ]);
+  expect([...f.rows]).toEqual(before);
+  // A same-tab selection without pending navigation remains a no-op.
+  const calls = f.calls.length;
+  await tabs.controller.activate(a);
+  expect(f.calls).toHaveLength(calls);
+  // Reordering and saving exercise persistence membership as well as runtime.
+  await tabs.controller.reorder([a]);
+  await tabs.save();
+  expect(tabs.summary().failure).toBeNull();
+  f.overrides.delete("workspaces.load");
+  await tabs.controller.activate("saved:B");
+  expect(tabs.current().name).toBe("B");
+});
+
 it("notifies the scene owner once when camera-only edits first become unsaved", async () => {
   const f = fixture();
   const tabs = await f.tabs();
