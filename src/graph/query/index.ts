@@ -32,6 +32,8 @@ export interface QueryState {
     readonly operation: "initial" | "neighborhood";
     readonly empty: boolean;
     readonly noNewNeighbors: boolean;
+    readonly addedNeighbors: number;
+    readonly relationshipRecords: number;
     readonly partial: boolean;
     readonly exhausted: boolean;
     readonly execution: ReadPage["execution"];
@@ -161,6 +163,10 @@ export function createLiveQuery(client: ReadClient) {
           merged.graph.nodes.length === state.graph.nodes.length &&
           merged.graph.relationships.length ===
             state.graph.relationships.length;
+        const previousIds = new Set(state.graph.nodes.map((node) => node.id));
+        const addedNeighbors = page.graph.nodes.filter(
+          (node) => !previousIds.has(node.id),
+        ).length;
         if (operation === "initial") {
           cursors.clear();
           scopeKey = null;
@@ -175,6 +181,8 @@ export function createLiveQuery(client: ReadClient) {
             operation,
             empty: merged.graph.nodes.length === 0,
             noNewNeighbors,
+            addedNeighbors,
+            relationshipRecords: page.graph.relationships.length,
             partial: page.hasMore,
             exhausted: !page.paging.hasMore,
             execution: page.execution,

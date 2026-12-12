@@ -1,5 +1,7 @@
 import { initTRPC, TRPCError } from "@trpc/server";
 import { Effect } from "effect";
+import { CatalogInput } from "../graph/catalog/model";
+import { createCatalogReader } from "./catalog";
 import { createReader, type ReadFailure } from "./neo4j";
 import { decodeInput, InitialInput, NeighborhoodInput } from "./neo4j/requests";
 
@@ -48,7 +50,10 @@ function parser<T>(parse: (input: unknown) => T) {
     }
   };
 }
-export function createAppRouter(read = createReader()) {
+export function createAppRouter(
+  read = createReader(),
+  catalog = createCatalogReader(),
+) {
   const execute = async (input: unknown, signal?: AbortSignal) => {
     const result = await Effect.runPromise(
       read(input, signal).pipe(
@@ -62,6 +67,20 @@ export function createAppRouter(read = createReader()) {
     return result.page;
   };
   return t.router({
+    catalog: t.procedure
+      .input(parser((input) => decodeInput(CatalogInput, input)))
+      .query(async ({ input, ctx, signal }) => {
+        const result = await Effect.runPromise(
+          catalog(input, combinedSignal(ctx.signal, signal)).pipe(
+            Effect.match({
+              onSuccess: (page) => ({ ok: true as const, page }),
+              onFailure: (error) => ({ ok: false as const, error }),
+            }),
+          ),
+        );
+        if (!result.ok) return failure(result.error);
+        return result.page;
+      }),
     initial: t.procedure
       .input(parser((input) => decodeInput(InitialInput, input)))
       .query(({ input, ctx, signal }) =>

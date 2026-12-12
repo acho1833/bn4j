@@ -3,6 +3,7 @@
 import { createTRPCClient, httpLink } from "@trpc/client";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { CatalogPanel } from "../graph/catalog/panel";
 import type { EntitySelection } from "../graph/inspector/selection";
 import { GraphWorkspace } from "../graph/inspector/workspace";
 import type { Graph } from "../graph/model";
@@ -24,11 +25,10 @@ function describe(request: WorkspaceRequest | null) {
 }
 
 export function SampleWorkspace({ sample }: { sample: Graph }) {
-  const [live] = useState(() =>
-    createWorkspaceQuery(
-      createTRPCClient<AppRouter>({ links: [httpLink({ url: "/api/trpc" })] }),
-    ),
+  const [client] = useState(() =>
+    createTRPCClient<AppRouter>({ links: [httpLink({ url: "/api/trpc" })] }),
   );
+  const [live] = useState(() => createWorkspaceQuery(client));
   const [state, setState] = useState(live.getState);
   const [mode, setMode] = useState<"sample" | "live">("sample");
   const [selection, setSelection] = useState<EntitySelection | null>(null);
@@ -243,6 +243,21 @@ export function SampleWorkspace({ sample }: { sample: Graph }) {
             page. Selection never fetches. Filters apply to future reads; loaded
             records remain recoverable.
           </p>
+          <CatalogPanel
+            graph={graph}
+            source={JSON.stringify([
+              mode,
+              "neo4j",
+              selection?.kind,
+              selection?.id,
+            ])}
+            online={mode === "live"}
+            client={client.catalog}
+            onChooseType={(type) => {
+              setRelationshipType(type);
+              updateScope(scope ? { ...scope, relationshipType: type } : null);
+            }}
+          />
           <div className="query-actions">
             <label>
               Direction{" "}
@@ -313,8 +328,30 @@ export function SampleWorkspace({ sample }: { sample: Graph }) {
             Types suggested from loaded data; enter an exact type for unseen
             data.
           </p>
+          {scope && (
+            <details>
+              <summary>Preview expansion request</summary>
+              <p>
+                Draft only. Expand selected node explicitly to execute this
+                fixed read-only request.
+              </p>
+              <pre>
+                {JSON.stringify(
+                  { operation: "neighborhood", scope, limit },
+                  null,
+                  2,
+                )}
+              </pre>
+            </details>
+          )}
           {activePage && (
             <p>
+              Added {activePage.addedNeighbors} neighbors ·{" "}
+              {activePage.relationshipRecords} relationship records on this
+              page.{" "}
+              {activePage.relationshipRecords === 0
+                ? "No matching relationship records for this source, direction and type on this page. This does not imply database-wide absence. "
+                : ""}
               {activePage.partial
                 ? "More relationship records available."
                 : "No more records in this scope."}{" "}
