@@ -7,6 +7,7 @@ description: Use for BN4J verification-only assignments after defining required 
 <!-- Modified for BN4J from JuliusBrussee/caveman, see flow/licenses/caveman. -->
 
 Translate acceptance conditions into smallest sufficient proof set.
+Include [server ownership and closeout](../bn4j-pm/references/server-closeout.md) evidence even for verification-only work: report no server, reused preview or owned cleanup, exceptions and the server disposition field before stopping.
 
 - Reuse still-current results with matching repository state.
 - Run focused checks before wider gates.
