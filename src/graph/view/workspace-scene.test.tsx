@@ -3,7 +3,8 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { ExplorationHighlight } from "../inspector/exploration-context";
 import type { Graph } from "../model";
 import { edgePaths } from "./scene";
-import { WorkspaceScene } from "./workspace-scene";
+import type { SceneSnapshot, SceneStateBinding } from "./scene-state";
+import { InvestigationScene, WorkspaceScene } from "./workspace-scene";
 
 // Real JSX handlers with deterministic hook cells; DOM/focus remain open gates.
 const hooks = vi.hoisted(() => ({
@@ -13,14 +14,29 @@ const hooks = vi.hoisted(() => ({
   effects: [] as (() => unknown)[],
   paint: vi.fn(),
   highlight: null as ExplorationHighlight | null,
+  restore: 0,
+  view: null as { capture: () => void; restore: () => void } | null,
 }));
 vi.mock("@/components/ui/button", () => ({ Button: "button" }));
 vi.mock("../evidence/context", () => ({ useEvidenceGraph: () => hooks.graph }));
 vi.mock("../inspector/exploration-context", () => ({
-  useExplorationScene: () => ({ highlight: hooks.highlight, restore: 0 }),
+  useExplorationScene: () => ({
+    highlight: hooks.highlight,
+    restore: hooks.restore,
+  }),
 }));
 vi.mock("../inspector/comparison-workspace", () => ({
-  useWorkspaceComparison: () => ({ aId: "A", bId: "B", evidence: {} }),
+  useWorkspaceComparison: () => ({
+    aId: "A",
+    bId: "B",
+    evidence: {},
+    registerView: (view: NonNullable<typeof hooks.view>) => {
+      hooks.view = view;
+      return () => {
+        hooks.view = null;
+      };
+    },
+  }),
   comparisonHighlights: () => ({
     nodes: new Map(),
     relationships: new Map([
@@ -87,10 +103,31 @@ const graph: Graph = {
     },
   ],
 };
+function renderScene(
+  props: Parameters<typeof WorkspaceScene>[0] & {
+    sceneState?: SceneStateBinding;
+  },
+) {
+  hooks.index = 0;
+  hooks.effects = [];
+  if (!props.sceneState) return WorkspaceScene(props);
+  const wrapper = InvestigationScene({
+    ...props,
+    sceneState: props.sceneState,
+  });
+  const child = (wrapper.type as (props: typeof wrapper.props) => ReactElement)(
+    wrapper.props,
+  );
+  return (child.type as (props: typeof child.props) => ReactElement)(
+    child.props,
+  );
+}
 afterEach(() => {
   hooks.cells = [];
   hooks.graph = null;
   hooks.highlight = null;
+  hooks.restore = 0;
+  hooks.view = null;
   vi.clearAllMocks();
   vi.unstubAllGlobals();
 });
@@ -100,7 +137,7 @@ it("uses represented visible IDs for counted comparison, pointer hits and exact 
   const render = () => {
     hooks.index = 0;
     hooks.effects = [];
-    return WorkspaceScene({
+    return renderScene({
       graph,
       selection: { kind: "relationship", id: "reverse" },
       onSelectionChange: select,
@@ -229,4 +266,153 @@ it("uses represented visible IDs for counted comparison, pointer hits and exact 
       id: path.id,
     });
   }
+});
+
+it("restores A/B/A camera and pins without sharing source identities or accepting late initial updates", () => {
+  const snapshots = new Map<string, SceneSnapshot>();
+  const scopeA = { investigationId: "A", sourceId: "sample", graphId: "v1" };
+  const scopeB = { ...scopeA, investigationId: "B" };
+  const mount = (scope: typeof scopeA) => {
+    hooks.cells = [];
+    return render(scope, snapshots.get(scope.investigationId));
+  };
+  const render = (scope: typeof scopeA, initialState?: unknown) => {
+    const sceneState: SceneStateBinding = {
+      scope,
+      initialState,
+      onChange: (snapshot) =>
+        snapshots.set(snapshot.scope.investigationId, snapshot),
+    };
+    const tree = renderScene({
+      graph,
+      selection: { kind: "node", id: "A" },
+      onSelectionChange: vi.fn(),
+      theme: "light",
+      sceneState,
+    });
+    return elements(tree);
+  };
+  const click = (tree: Element[], text: string) => {
+    const button = tree.find((element) => element.props.children === text);
+    if (!button) throw Error(`Missing ${text}`);
+    (button.props.onClick as () => void)();
+  };
+  const emit = () => {
+    for (const effect of hooks.effects) effect();
+  };
+  let tree = mount(scopeA);
+  click(tree, "Move right");
+  tree = render(scopeA);
+  click(tree, "Pin node");
+  click(tree, "Pan right");
+  render(scopeA);
+  emit();
+  const a = snapshots.get("A");
+  if (!a?.positions[0]) throw Error("Missing A snapshot");
+  expect(a?.positions[0]).toMatchObject({ id: "A", x: 20, pinned: true });
+  tree = mount(scopeB);
+  click(tree, "Pan left");
+  render(scopeB);
+  emit();
+  expect(snapshots.get("B")?.camera.x).toBe(210);
+  expect(snapshots.get("B")?.positions[0].pinned).toBe(false);
+  tree = mount(scopeA);
+  const canvas = tree.find((element) => element.type === "canvas");
+  expect(JSON.parse(canvas?.props["data-camera"] as string)).toEqual(a?.camera);
+  expect(
+    JSON.parse(canvas?.props["data-positions"] as string)[0],
+  ).toMatchObject(a.positions[0]);
+  // A late restore response cannot overwrite an already active scene session.
+  tree = render(scopeA, snapshots.get("B"));
+  expect(
+    tree.find((element) => element.type === "canvas")?.props["data-camera"],
+  ).toBe(canvas?.props["data-camera"]);
+  const aKey = InvestigationScene({
+    graph,
+    selection: null,
+    onSelectionChange: vi.fn(),
+    theme: "light",
+    sceneState: { scope: scopeA, onChange: vi.fn() },
+  }).key;
+  const sourceKey = InvestigationScene({
+    graph,
+    selection: null,
+    onSelectionChange: vi.fn(),
+    theme: "light",
+    sceneState: { scope: { ...scopeA, sourceId: "live" }, onChange: vi.fn() },
+  }).key;
+  expect(aKey).not.toBe(sourceKey);
+});
+
+it("keeps restored camera through first measurement and comparison/exploration restore", () => {
+  const camera = { x: 12, y: 34, scale: 0.8 };
+  const scope = { investigationId: "A", sourceId: "sample", graphId: "v1" };
+  const sceneState = {
+    scope,
+    initialState: { scope, camera, positions: [] },
+    onChange: vi.fn(),
+  };
+  const render = () =>
+    elements(
+      renderScene({
+        graph,
+        selection: null,
+        onSelectionChange: vi.fn(),
+        theme: "light",
+        sceneState,
+      }),
+    );
+  const flush = () => {
+    for (const effect of hooks.effects) effect();
+  };
+  let measured: ((entries: unknown[]) => void) | undefined;
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(callback: typeof measured) {
+        measured = callback;
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  let tree = render();
+  const host = tree.find(
+    (element) => element.props.className === "scene-viewport",
+  );
+  (host?.props.ref as { current: unknown }).current = {};
+  flush();
+  measured?.([{ contentRect: { width: 1000, height: 700 } }]);
+  const getCamera = () =>
+    JSON.parse(
+      tree.find((element) => element.type === "canvas")?.props[
+        "data-camera"
+      ] as string,
+    );
+  tree = render();
+  expect(getCamera()).toEqual(camera);
+  flush();
+  hooks.view?.capture();
+  const pan = () => {
+    const button = tree.find(
+      (element) => element.props.children === "Pan right",
+    );
+    if (!button) throw Error("Missing pan control");
+    (button.props.onClick as () => void)();
+    tree = render();
+  };
+  pan();
+  expect(getCamera().x).toBe(72);
+  hooks.view?.restore();
+  tree = render();
+  expect(getCamera()).toEqual(camera);
+  hooks.highlight = { graph, nodeIds: ["A"], relationshipIds: [] };
+  tree = render();
+  flush();
+  pan();
+  hooks.restore++;
+  tree = render();
+  flush();
+  tree = render();
+  expect(getCamera()).toEqual(camera);
 });
