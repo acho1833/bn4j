@@ -19,6 +19,7 @@ export interface GraphWorkspaceProps {
   onSelectionChange: (selection: EntitySelection | null) => void;
   /** Renderer integration point. Selection stays owned by the caller. */
   children?: ReactNode;
+  provenance?: string;
 }
 
 export function GraphWorkspace({
@@ -26,6 +27,7 @@ export function GraphWorkspace({
   selection,
   onSelectionChange,
   children,
+  provenance = "Sample data · no database connection",
 }: GraphWorkspaceProps) {
   const [collapsedKey, setCollapsedKey] = useState<string | null>(null);
   const selectionKey = selection
@@ -238,7 +240,7 @@ export function GraphWorkspace({
             {graph.nodes.length} nodes · {graph.relationships.length}{" "}
             relationships
           </span>
-          <span>Sample data · no database connection</span>
+          <span>{provenance}</span>
         </div>
       </section>
 

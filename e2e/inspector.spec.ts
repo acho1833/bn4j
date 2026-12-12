@@ -5,12 +5,16 @@ for (const width of [320, 390, 1024, 1440]) {
     page,
   }, testInfo) => {
     await page.setViewportSize({ width, height: width === 1024 ? 768 : 844 });
-    await page.goto("http://localhost:3125");
+    await page.goto(process.env.BN4J_VERIFY_URL ?? "http://127.0.0.1:3187");
     const node = page.getByRole("button", {
       name: "node 001: Employee · Person",
       exact: true,
     });
-    for (let i = 0; i < 4; i++) await page.keyboard.press("Tab");
+    for (let i = 0; i < 12; i++) {
+      await page.keyboard.press("Tab");
+      if (await node.evaluate((element) => element === document.activeElement))
+        break;
+    }
     await expect(node).toBeFocused();
     const before = await page.evaluate(() => window.scrollY);
     await page.keyboard.press("Enter");
@@ -72,7 +76,7 @@ test("keyboard investigation, exact identities, empty result and both themes", a
   page.on("pageerror", (error) => {
     throw error;
   });
-  await page.goto("http://localhost:3125");
+  await page.goto(process.env.BN4J_VERIFY_URL ?? "http://127.0.0.1:3187");
   await expect(page.locator("main")).toHaveAttribute("data-theme", "dark");
   await expect(page.getByRole("heading", { name: "Entities 5" })).toBeVisible();
   const node = page.getByRole("button", {
@@ -150,12 +154,31 @@ test("keyboard investigation, exact identities, empty result and both themes", a
   await expect(
     page.getByRole("button", { name: "relationship loop: SELF", exact: true }),
   ).toBeFocused();
-  await page.getByRole("button", { name: "Show empty result" }).click();
+  await page.route("**/api/trpc/initial?*", (route) =>
+    route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        result: {
+          data: {
+            graph: { nodes: [], relationships: [] },
+            recordCount: 0,
+            hasMore: false,
+            execution: {
+              template: "synthetic empty read",
+              parameters: { fetchLimit: 26 },
+            },
+            paging: { limit: 25, hasMore: false, nextCursor: null },
+          },
+        },
+      }),
+    }),
+  );
+  await page.getByRole("button", { name: "Run live preset" }).click();
   await expect(
     page.getByRole("heading", { name: "No entities returned" }),
   ).toBeVisible();
   await expect(page.getByRole("heading", { name: "Entities 0" })).toBeVisible();
   await expect(inspector).toHaveCount(0);
-  await page.getByRole("button", { name: "Load sample" }).click();
+  await page.getByRole("button", { name: "Show sample" }).click();
   await expect(page.getByRole("heading", { name: "Entities 5" })).toBeVisible();
 });

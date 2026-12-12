@@ -9,10 +9,29 @@ import {
   initialPositions,
   moveNode,
   overlaps,
+  reconcilePositions,
 } from "./scene";
 
 const graph = Effect.runSync(decodeGraph(representativeQuery));
 describe("small scene", () => {
+  it("retains pins and unrelated coordinates across expansion and filter restoration", () => {
+    const previous = initialPositions(graph).map((node, index) => ({
+      ...node,
+      x: 900 + index * 120,
+      y: -300,
+      pinned: index === 0,
+    }));
+    const expanded = {
+      ...graph,
+      nodes: [...graph.nodes, { id: "new", labels: [], properties: {} }],
+    };
+    const next = reconcilePositions(expanded, previous);
+    for (const node of previous)
+      expect(next.find((item) => item.id === node.id)).toBe(node);
+    expect(next).toHaveLength(previous.length + 1);
+    const filtered = reconcilePositions({ ...graph, nodes: [] }, next);
+    expect(reconcilePositions(expanded, filtered)).toEqual(next);
+  });
   it("preserves every opaque identity and places without overlaps", () => {
     const nodes = initialPositions(graph);
     expect(nodes.map((n) => n.id)).toEqual(graph.nodes.map((n) => n.id));
