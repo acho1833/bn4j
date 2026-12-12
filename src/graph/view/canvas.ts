@@ -1,7 +1,7 @@
 import type { PositionedNode, Viewport } from "../geometry";
 import type { EntitySelection } from "../inspector/selection";
 import type { Graph } from "../model";
-import { edgePaths } from "./scene";
+import type { RelationshipPath } from "./relationship-detail";
 
 export function paintScene(
   context: CanvasRenderingContext2D,
@@ -17,6 +17,7 @@ export function paintScene(
     edges: readonly string[];
     font: string;
   },
+  paths: readonly RelationshipPath[],
 ) {
   context.save();
   context.translate(camera.x, camera.y);
@@ -24,11 +25,11 @@ export function paintScene(
   const labelSize = Math.max(12, 12 / camera.scale);
   context.font = `${labelSize}px ${colors.font}`;
   context.textAlign = "center";
-  for (const [index, path] of edgePaths(graph, nodes).entries()) {
-    const edge = graph.relationships.find((edge) => edge.id === path.id);
-    if (!edge) continue;
+  const entities = new Map(graph.nodes.map((node) => [node.id, node]));
+  for (const [index, path] of paths.entries()) {
     const active =
-      selection?.kind === "relationship" && selection.id === edge.id;
+      selection?.kind === "relationship" &&
+      path.records.some((record) => selection.id === record.id);
     context.strokeStyle = active
       ? colors.accent
       : (colors.edges[index % colors.edges.length] ?? colors.muted);
@@ -51,7 +52,7 @@ export function paintScene(
     context.stroke();
     const end = path.points.at(-1),
       previous = path.points.at(-3);
-    if (end && previous) {
+    if (end && previous && !path.counted) {
       const angle = Math.atan2(end.y - previous.y, end.x - previous.x);
       context.beginPath();
       context.moveTo(end.x, end.y);
@@ -69,20 +70,28 @@ export function paintScene(
       context.lineWidth = 1;
       context.stroke();
     }
-    const label = `${edge.type} · ${Object.hasOwn(edge.properties, "since") ? `since ${String(edge.properties.since)}` : "date unknown"}`;
-    const width = context.measureText(label).width;
+    const labels = path.canvasCaption.split("\n");
+    const width = Math.max(
+      ...labels.map((label) => context.measureText(label).width),
+    );
     context.fillStyle = colors.surface;
     context.fillRect(
       path.label.x - width / 2 - 5,
       path.label.y - labelSize * 0.75,
       width + 10,
-      labelSize * 1.5,
+      labelSize * 1.5 * labels.length,
     );
     context.fillStyle = colors.ink;
-    context.fillText(label, path.label.x, path.label.y + 4);
+    labels.forEach((label, index) => {
+      context.fillText(
+        label,
+        path.label.x,
+        path.label.y + 4 + index * labelSize * 1.5,
+      );
+    });
   }
   for (const node of nodes) {
-    const entity = graph.nodes.find((entity) => entity.id === node.id);
+    const entity = entities.get(node.id);
     const active = selection?.kind === "node" && selection.id === node.id;
     context.beginPath();
     context.arc(node.x, node.y, node.radius, 0, Math.PI * 2);

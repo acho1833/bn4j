@@ -36,6 +36,8 @@ vi.mock("react", async (original) => ({
   useEffect: () => {},
   useLayoutEffect: () => {},
   useId: () => "review-test",
+  useMemo: (read: () => unknown) => read(),
+  useCallback: (callback: unknown) => callback,
 }));
 vi.mock("./exploration-context", () => ({
   useExplorationScene: () => null,
