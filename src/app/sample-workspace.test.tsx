@@ -69,6 +69,11 @@ it("composes compact details, catalog and diagnostics without losing entity iden
   expect(html).toContain("Cypher · read-only preset &amp; parameters");
   expect(html).toContain("Database catalog");
   expect(html).toContain("Read diagnostics");
+  expect(html).toContain("Open built-in route example");
+  expect(html).toContain("Friends of friends · exactly two hops");
+  expect(html).toContain("Friends of friends · within two hops");
+  expect(html).toContain("Shortest connection");
+  expect(html).toContain("Similar nodes");
   expect(html).toContain("Ada (1 of 2) [1]");
   expect(html).toContain("Ada (2 of 2) → Ada (1 of 2) [1]");
   expect(html).toContain('data-entity-id="exact:0"');
@@ -127,6 +132,9 @@ it("keeps the compact source caption and exact identity together after reorder a
     expect(html).toContain("Exact source ID");
     expect(html).toContain("&quot;exact:0&quot;");
     expect(html).toContain("Preview expansion request");
+    expect(html).toContain("Explore");
+    expect(html).toContain("Ada · &quot;exact:0&quot;");
+    expect(html).toContain("Exact node ID");
   }
   const html = selected({
     nodes: [{ id: "exact:0", labels: [], properties: { name: "Grace" } }],

@@ -9,9 +9,11 @@ import {
   type Viewport,
   zoomAt,
 } from "../geometry";
+import { useExplorationScene } from "../inspector/exploration-context";
 import type { EntitySelection } from "../inspector/selection";
 import type { Graph } from "../model";
 import { paintScene } from "./canvas";
+import { paintExploration } from "./exploration-overlay";
 import {
   edgePaths,
   hitEdge,
@@ -27,11 +29,13 @@ export function WorkspaceScene({
   selection,
   onSelectionChange,
   theme,
+  idPrefix = "",
 }: {
   graph: Graph;
   selection: EntitySelection | null;
   onSelectionChange: (value: EntitySelection | null) => void;
   theme: string;
+  idPrefix?: string;
 }) {
   const [positions, setNodes] = useState(() => initialPositions(graph));
   const nodes = useMemo(() => {
@@ -39,6 +43,25 @@ export function WorkspaceScene({
     return positions.filter((node) => visibleIds.has(node.id));
   }, [graph, positions]);
   const [camera, setCamera] = useState<Viewport>({ x: 270, y: 260, scale: 1 });
+  const exploration = useExplorationScene();
+  const highlight = exploration?.highlight ?? null;
+  const restore = exploration?.restore ?? 0;
+  const savedCamera = useRef<Viewport | null>(null);
+  const savedGraph = useRef(graph);
+  const restored = useRef(restore);
+  useEffect(() => {
+    if (savedGraph.current !== graph) {
+      savedGraph.current = graph;
+      savedCamera.current = null;
+    }
+    if (highlight?.graph === graph && !savedCamera.current)
+      savedCamera.current = camera;
+    if (restored.current !== restore) {
+      restored.current = restore;
+      if (savedCamera.current) setCamera(savedCamera.current);
+      savedCamera.current = null;
+    }
+  }, [highlight, graph, camera, restore]);
   const [size, setSize] = useState({ width: 600, height: 500 });
   const [failure, setFailure] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -137,11 +160,19 @@ export function WorkspaceScene({
         edges: [color("--chart-1"), color("--chart-2")],
         font: style.fontFamily,
       });
+      paintExploration(
+        context,
+        graph,
+        nodes,
+        camera,
+        highlight,
+        color("--ring"),
+      );
       setFailure(false);
     } catch {
       setFailure(true);
     }
-  }, [graph, nodes, camera, selection, size, theme, attempt]);
+  }, [graph, nodes, camera, selection, size, theme, attempt, highlight]);
 
   function fitGraph() {
     const all = [
@@ -210,12 +241,12 @@ export function WorkspaceScene({
         <Button
           variant="outline"
           aria-expanded={positionControls}
-          aria-controls="pan-controls node-move-controls"
+          aria-controls={`${idPrefix}pan-controls ${idPrefix}node-move-controls`}
           onClick={() => setPositionControls((value) => !value)}
         >
           Position controls
         </Button>
-        <span id="pan-controls" hidden={!positionControls}>
+        <span id={`${idPrefix}pan-controls`} hidden={!positionControls}>
           <Button
             variant="outline"
             onClick={() => setCamera((c) => ({ ...c, x: c.x + 60 }))}
@@ -247,7 +278,7 @@ export function WorkspaceScene({
           ref={canvas}
           tabIndex={0}
           aria-label="Interactive graph"
-          aria-describedby="scene-help"
+          aria-describedby={`${idPrefix}scene-help`}
           data-camera={JSON.stringify(camera)}
           data-positions={JSON.stringify(nodes)}
           onKeyDown={(event) => {
@@ -364,7 +395,7 @@ export function WorkspaceScene({
           </div>
         )}
       </div>
-      <p id="scene-help" className="scene-help">
+      <p id={`${idPrefix}scene-help`} className="scene-help">
         Click to inspect · drag node to move · drag background to pan · wheel to
         zoom at cursor · arrows pan · F fits · select via entity list · Shift +
         arrows move selected node · P pins
@@ -378,7 +409,7 @@ export function WorkspaceScene({
         <Button variant="outline" disabled={!selectedNode} onClick={pin}>
           {selectedNode?.pinned ? "Unpin node" : "Pin node"}
         </Button>
-        <span id="node-move-controls" hidden={!positionControls}>
+        <span id={`${idPrefix}node-move-controls`} hidden={!positionControls}>
           <Button
             variant="outline"
             disabled={!selectedNode || selectedNode.pinned}

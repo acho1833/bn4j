@@ -43,6 +43,45 @@ The related-site search for `with-inspector`, `collapsedKey`, and
 selection/reveal implementation; the sample shell only owns controlled state.
 The graph's accessible section and renderer children slot remain available.
 
+## Loaded connection questions
+
+`ExplorationPanel` asks about the current loaded snapshot using the unchanged
+traversal and neighbor similarity APIs. Native keyboard controls choose exactly
+two or within two shortest-distance hops, shortest connection, or Jaccard shared
+neighbors, plus stored direction and exact relationship type (including an empty
+type). Opaque empty IDs have separate select values from the unchosen sentinel.
+All labels participate; the wording never establishes friendship or a direct
+relationship from similarity alone.
+
+Analysis runs in a topology-only worker with a Schema/Effect request boundary.
+Replacement, cancellation, snapshot changes and unmount invalidate its epoch;
+cancellation terminates the worker. Failed or incomplete responses preserve the
+previous successful result and evidence. Complete answers replace results,
+including legitimate empty answers. Snapshot changes retain the old answer for
+reference but disable its evidence and original-selection restoration.
+
+Results page 25 distinct nodes at a time without discarding rows. Similarity
+partitions candidates into API chunks of 1,000, preserving zero scores and every
+candidate rather than applying a hidden top K. The normal budget counts at most
+1,000,000 inspected adjacency records, including repeated source scans per chunk;
+the explicit full-budget choice can require much more time and memory. Loaded
+graph cloning and index construction still cost memory proportional to input,
+and complete similarity evidence is retained. This is not an unbounded-graph
+memory guarantee.
+
+Selecting a result highlights original edge geometry and exact supporting IDs.
+Stored direction, loaded properties, shared-neighbor counts and Jaccard numerator
+and denominator remain inspectable. Detail starts at 20 relationships/neighbor
+identities, can be expanded by 20 or reduced, and is disclosed alongside totals.
+One deterministic path is shown; equally short alternatives may exist. Restore
+returns the camera and selection captured before evidence inspection.
+
+The separate built-in route example contains a diamond, parallel records, a
+SHORTCUT, a RETURN edge and an isolate. ROUTE excludes the direct shortcut so D
+is exactly two hops from A; all types makes it one hop. The original workspace
+stays mounted while hidden, and closing the example returns to it. Example
+workspace and scene IDs use a distinct prefix for accessible references.
+
 On the exact PR #20 revision merged over main (local merge `49ae9f2`), the
 four-width browser regression failed because the next Tab had no details
 action. Red screenshots and traces are in ignored `test-results/red25/`.
