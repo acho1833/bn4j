@@ -65,6 +65,9 @@ function fixture(enabled = true) {
             if (query.includes(" = $after")) {
               if (writeFailure) throw Error("secret");
               working.name = params.after;
+            } else if (query.includes("SET e.name = e.name")) {
+              // The old locking query reads before waiting and restores that stale value.
+              working = { ...stored, name: working.name };
             } else if (query.includes(" SET ")) working = { ...stored };
             else if (config.defaultAccessMode === "READ")
               working = { ...stored };
@@ -497,6 +500,29 @@ describe("disabled internal property editing", () => {
       expect(f.commit).not.toHaveBeenCalled();
     }
   });
+  it.each(["node", "relationship"])(
+    "preserves a concurrent %s commit when acquiring the lock",
+    async (kind) => {
+      const f = fixture();
+      const review = await run(f.editor.preview({ ...draft, kind }));
+      f.conflict();
+      await failure(
+        f.editor.commit({
+          token: review.token,
+          digest: review.digest,
+          confirmed: true,
+        }),
+        "reload",
+      );
+      expect(f.stored()).toEqual({
+        key: "alice",
+        name: "Conflict",
+        untouched: true,
+      });
+      expect(f.commit).not.toHaveBeenCalled();
+      expect(f.rollback).toHaveBeenCalledTimes(1);
+    },
+  );
   it("consumes token before duplicate clicks reach I/O", async () => {
     const f = fixture();
     const r = await run(f.editor.preview(draft));

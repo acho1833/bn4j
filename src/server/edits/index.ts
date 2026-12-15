@@ -334,12 +334,13 @@ export function createPropertyEditor(options: {
         try {
           if (Date.now() >= p.review.expiresAt) return fail("expired");
           const d = p.draft;
-          // Direct property dependency acquires a write lock before rereading expected state.
+          // An empty additive map takes the entity write lock without reading or rewriting
+          // a business property. Read the snapshot only after that lock is acquired.
           // Identity remains scoped to the SAME explicit transaction that produced the review.
           const locked = row(
             await p.tx.run(
-              `MATCH ${pattern(d)} WHERE elementId(e) = $id SET e.${d.property} = e.${d.property} RETURN ${projection(d)}`,
-              { id: p.review.target },
+              `MATCH ${pattern(d)} WHERE elementId(e) = $id SET e += $lock RETURN ${projection(d)}`,
+              { id: p.review.target, lock: {} },
             ),
           );
           if (locked.id !== p.review.target || locked.snapshot !== p.snapshot)
