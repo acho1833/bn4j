@@ -60,7 +60,7 @@
 }
 .scene-viewport {
   position: relative;
-  height: max(330px, calc(100vh - 420px));
+  height: max(450px, 50vh);
   min-width: 0;
 }
 .scene-viewport canvas {
@@ -128,6 +128,10 @@
   align-items: center;
   gap: 8px;
 }
+.query-actions > button {
+  padding: 6px 10px;
+  font-size: 12px;
+}
 .query-actions label {
   display: flex;
   align-items: center;
@@ -171,9 +175,63 @@
 .workspace-jumps {
   display: flex;
   gap: 16px;
+  align-items: center;
 }
 .workspace-jumps a {
   text-decoration: underline;
+}
+.query-summary {
+  gap: 6px 12px;
+}
+.query-scope {
+  width: 100%;
+  margin: 0;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+  max-height: 32px;
+  overflow: auto;
+}
+.query-details {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  border: 0;
+  height: 100px;
+  min-height: 60px;
+  max-height: 110px;
+  resize: vertical;
+  overflow: auto;
+  border-top: 1px solid var(--border);
+  padding: 6px 4px;
+  overscroll-behavior: contain;
+}
+.query-details[hidden] {
+  display: none;
+}
+.close-query-details {
+  float: right;
+  font-size: 11px;
+}
+.query-details .read-controls {
+  clear: both;
+}
+.exact-identity {
+  font-size: 11px;
+  overflow-wrap: anywhere;
+  margin-block: 12px;
+}
+.exact-identity summary {
+  cursor: pointer;
+  padding-block: 5px;
+}
+.inspector-id {
+  font-size: 18px;
+  margin-block: 12px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .workspace .ui-button {
+    transition: none;
+  }
 }
 @media (prefers-reduced-motion: no-preference) {
   .read-status {
