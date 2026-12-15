@@ -6,6 +6,12 @@ import { nodeCaption } from "../inspector/caption";
 import type { EntitySelection } from "../inspector/selection";
 import type { Graph } from "../model";
 import type { LoadedProjection, ProjectionFilter } from "../model/projection";
+import { TimeControls } from "../time/controls";
+import type {
+  TimeControlsAction,
+  TimeControlsState,
+} from "../time/controls-state";
+import type { TimeModel } from "../time/model";
 import { type EvidenceMetric, evidenceRows } from "./state";
 import "./panel.css";
 
@@ -16,6 +22,10 @@ export function EvidencePanel({
   onFilterChange,
   selection,
   onSelectionChange,
+  timeState,
+  time,
+  onTimeChange,
+  timeKey,
 }: {
   graph: Graph;
   projection: LoadedProjection<string>;
@@ -23,6 +33,10 @@ export function EvidencePanel({
   onFilterChange: (filter: ProjectionFilter) => void;
   selection: EntitySelection | null;
   onSelectionChange: (selection: EntitySelection) => void;
+  timeState?: TimeControlsState;
+  time?: TimeModel | null;
+  onTimeChange?: (action: TimeControlsAction) => void;
+  timeKey?: number;
 }) {
   const [metric, setMetric] = useState<EvidenceMetric>("records");
   const details = useRef<HTMLDetailsElement>(null);
@@ -93,7 +107,11 @@ export function EvidencePanel({
         <p role="status">
           Selected {projection.selection.selection.kind}{" "}
           {JSON.stringify(projection.selection.selection.id)} is hidden by local
-          filters. Clear filters to reveal it; selection is retained.
+          filters.{" "}
+          {time?.range
+            ? "Clear time range and, if needed, local filters to reveal it"
+            : "Clear filters to reveal it"}
+          ; selection is retained.
         </p>
       )}
       <details ref={details}>
@@ -189,6 +207,15 @@ export function EvidencePanel({
             Clear local filters
           </Button>
         </div>
+        {timeState && onTimeChange && (
+          <TimeControls
+            key={timeKey}
+            graph={graph}
+            state={timeState}
+            time={time ?? null}
+            onChange={onTimeChange}
+          />
+        )}
         <p>
           Loaded snapshot only · {projection.scope}. Local filters never fetch.
           Database completeness is not inferred; retained pages may be partial.

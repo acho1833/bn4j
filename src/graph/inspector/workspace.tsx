@@ -14,9 +14,15 @@ import {
 import { Button } from "@/components/ui/button";
 import { EvidenceGraphContext } from "../evidence/context";
 import { EvidencePanel } from "../evidence/panel";
-import { loadedEvidence } from "../evidence/state";
+import { loadedEvidence, loadedTimeEvidence } from "../evidence/state";
 import type { Graph } from "../model";
 import type { ProjectionFilter } from "../model/projection";
+import {
+  emptyTimeControls,
+  type TimeControlsAction,
+  type TimeControlsState,
+  updateTimeControls,
+} from "../time/controls-state";
 import { nodeCaption } from "./caption";
 import { compareNodes } from "./comparison";
 import { ComparisonPanel } from "./comparison-panel";
@@ -66,33 +72,96 @@ export function GraphWorkspace({
 }: GraphWorkspaceProps) {
   const [localFilter, setLocalFilter] = useState<ProjectionFilter>({});
   const filter = controlledFilter ?? localFilter;
+  const [storedTimeSession, setTimeSession] = useState({
+    graph,
+    loadedGraph,
+    provenance,
+    generation: 0,
+    state: emptyTimeControls,
+  });
+  let timeSession = storedTimeSession;
+  // Adjust this component's state during render so a replacement snapshot never
+  // renders old membership. Queued handlers must still own this exact session.
+  if (
+    timeSession.graph !== graph ||
+    timeSession.loadedGraph !== loadedGraph ||
+    timeSession.provenance !== provenance
+  ) {
+    timeSession = {
+      graph,
+      loadedGraph,
+      provenance,
+      generation: timeSession.generation + 1,
+      state: emptyTimeControls,
+    };
+    setTimeSession(timeSession);
+  }
+  const timeState: TimeControlsState = timeSession.state;
+  function changeTime(action: TimeControlsAction) {
+    setTimeSession((current) =>
+      current === timeSession
+        ? { ...current, state: updateTimeControls(current.state, action) }
+        : current,
+    );
+  }
   function setFilter(next: ProjectionFilter) {
     if (controlledFilter === undefined) setLocalFilter(next);
     onFilterChange?.(next);
   }
+  const timeEvidence = useMemo(
+    () =>
+      timeState.field === null
+        ? null
+        : loadedTimeEvidence(
+            graph,
+            provenance,
+            filter,
+            {
+              field: timeState.field,
+              granularity: timeState.granularity,
+              range: timeState.range,
+            },
+            selection ?? undefined,
+          ),
+    [
+      graph,
+      provenance,
+      filter,
+      timeState.field,
+      timeState.granularity,
+      timeState.range,
+      selection,
+    ],
+  );
   const membership = useMemo(
-    () => loadedEvidence(graph, provenance, filter),
-    [graph, provenance, filter],
+    () =>
+      timeEvidence?.kind === "ready"
+        ? timeEvidence.projection
+        : loadedEvidence(graph, provenance, filter),
+    [timeEvidence, graph, provenance, filter],
   );
   const selected = resolveSelection(graph, selection);
   const visibleSelection =
     selection?.kind === "node"
       ? membership.nodes.some((node) => node.id === selection.id)
       : membership.relationships.some((record) => record.id === selection?.id);
-  const projection = {
-    ...membership,
-    selection: !selection
-      ? { state: "none" as const }
-      : !selected
-        ? { state: "missing" as const, selection }
-        : {
-            state: visibleSelection
-              ? ("visible" as const)
-              : ("filtered-out" as const),
-            selection,
-            entity: selected.entity,
-          },
-  };
+  const projection =
+    timeEvidence?.kind === "ready"
+      ? timeEvidence.projection
+      : {
+          ...membership,
+          selection: !selection
+            ? { state: "none" as const }
+            : !selected
+              ? { state: "missing" as const, selection }
+              : {
+                  state: visibleSelection
+                    ? ("visible" as const)
+                    : ("filtered-out" as const),
+                  selection,
+                  entity: selected.entity,
+                },
+        };
   const visibleGraph = useMemo<Graph>(
     () => ({
       nodes: membership.nodes,
@@ -398,6 +467,10 @@ export function GraphWorkspace({
             onFilterChange={setFilter}
             selection={selection}
             onSelectionChange={onSelectionChange}
+            timeState={timeState}
+            time={timeEvidence?.kind === "ready" ? timeEvidence.time : null}
+            onTimeChange={changeTime}
+            timeKey={timeSession.generation}
           />
           <EvidenceGraphContext value={visibleGraph}>
             {children ?? (
