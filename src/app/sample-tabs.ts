@@ -1,5 +1,6 @@
 import type { EntitySelection } from "../graph/inspector/selection";
 import type { Graph } from "../graph/model";
+import type { ProjectionFilter } from "../graph/model/projection";
 import type { NeighborhoodScope, ReadClient } from "../graph/query";
 import {
   createSessionHistory,
@@ -34,9 +35,14 @@ interface InvestigationSceneMemory {
   snapshot?: SceneSnapshot;
 }
 
+interface InvestigationFilterMemory {
+  graph: Graph;
+  value: ProjectionFilter;
+}
+
 /** Session memory only. Switching never reads or writes storage or a live source.
  * One mounted consumer owns the active graph. Closed investigations remain here.
- * Scene state uses the controlled binding; inspector private state stays local.
+ * Scene state and local filters use controlled bindings; other inspector state stays local.
  */
 export function createSampleTabs(sample: Graph, client: ReadClient) {
   const history = createSessionHistory();
@@ -69,6 +75,9 @@ export function createSampleTabs(sample: Graph, client: ReadClient) {
       >;
       sceneSource: InvestigationView["mode"] | null;
       sceneGeneration: number;
+      filters: Partial<
+        Record<InvestigationView["mode"], InvestigationFilterMemory>
+      >;
     }
   >();
   function current(key = active) {
@@ -107,6 +116,7 @@ export function createSampleTabs(sample: Graph, client: ReadClient) {
       scenes: {},
       sceneSource: null,
       sceneGeneration: 0,
+      filters: {},
       view: {
         mode: "sample",
         selection: null,
@@ -164,6 +174,42 @@ export function createSampleTabs(sample: Graph, client: ReadClient) {
     controller,
     current,
     history,
+    /** Local projection only. Old mounts, sources, graphs and edits cannot emit. */
+    filter(key: string, source: InvestigationView["mode"]) {
+      const session = current(key);
+      if (key !== active || source !== session.view.mode)
+        throw new TabFailure({ kind: "validation" });
+      const graph =
+        source === "sample" ? session.sample : session.live.getState().graph;
+      let memory = session.filters[source];
+      if (!memory || memory.graph !== graph) {
+        memory = { graph, value: {} };
+        session.filters[source] = memory;
+      }
+      const owner = memory;
+      const value = owner.value;
+      const activation = generation;
+      return {
+        filter: value,
+        onFilterChange(next: ProjectionFilter) {
+          const canonical =
+            source === "sample"
+              ? session.sample
+              : session.live.getState().graph;
+          if (
+            active !== key ||
+            generation !== activation ||
+            session.view.mode !== source ||
+            session.filters[source] !== owner ||
+            owner.graph !== graph ||
+            canonical !== graph ||
+            owner.value !== value
+          )
+            return;
+          owner.value = { ...next };
+        },
+      };
+    },
     /** A binding expires on tab/source exit or a newer edit, including A/B/A. */
     draft(key: string, source: InvestigationView["mode"]) {
       const session = current(key);
@@ -275,6 +321,15 @@ export function createSampleTabs(sample: Graph, client: ReadClient) {
       if (active !== key || token !== generation) return false;
       const next = session.live.getState();
       if (next.status === "success" && next.result !== prior) {
+        const filter = session.filters.live;
+        if (
+          request.operation === "neighborhood" &&
+          filter?.graph === priorGraph
+        ) {
+          filter.graph = next.graph;
+        } else {
+          delete session.filters.live;
+        }
         const memory = session.scenes.live;
         if (
           request.operation === "neighborhood" &&

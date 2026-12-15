@@ -46,6 +46,9 @@ export interface GraphWorkspaceProps {
   offerExample?: boolean;
   idPrefix?: string;
   theme?: "light" | "dark";
+  /** Optional session-owned local projection; omission preserves local state. */
+  filter?: ProjectionFilter;
+  onFilterChange?: (filter: ProjectionFilter) => void;
 }
 
 export function GraphWorkspace({
@@ -58,8 +61,15 @@ export function GraphWorkspace({
   offerExample = true,
   idPrefix = "",
   theme = "dark",
+  filter: controlledFilter,
+  onFilterChange,
 }: GraphWorkspaceProps) {
-  const [filter, setFilter] = useState<ProjectionFilter>({});
+  const [localFilter, setLocalFilter] = useState<ProjectionFilter>({});
+  const filter = controlledFilter ?? localFilter;
+  function setFilter(next: ProjectionFilter) {
+    if (controlledFilter === undefined) setLocalFilter(next);
+    onFilterChange?.(next);
+  }
   const membership = useMemo(
     () => loadedEvidence(graph, provenance, filter),
     [graph, provenance, filter],
