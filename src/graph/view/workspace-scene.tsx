@@ -149,6 +149,7 @@ function SceneContents({
   const [positionControls, setPositionControls] = useState(false);
   const canvas = useRef<HTMLCanvasElement>(null);
   const initiallyFitted = useRef(initialScene?.camera != null);
+  const initialFitCamera = useRef<Viewport | null>(null);
   const host = useRef<HTMLDivElement>(null);
   const gesture = useRef<{
     start: Point;
@@ -203,12 +204,14 @@ function SceneContents({
   const onSceneChange = useRef(sceneState?.onChange);
   onSceneChange.current = sceneState?.onChange;
   useEffect(() => {
+    const origin =
+      camera === initialFitCamera.current ? "initial-fit" : undefined;
+    if (origin) initialFitCamera.current = null;
     if (sessionScope.current && savedPositions)
-      onSceneChange.current?.({
-        scope: sessionScope.current,
-        camera,
-        positions: savedPositions,
-      });
+      onSceneChange.current?.(
+        { scope: sessionScope.current, camera, positions: savedPositions },
+        origin,
+      );
   }, [camera, savedPositions]);
   useEffect(() => {
     if (bundle) bundleHeading.current?.focus();
@@ -267,14 +270,14 @@ function SceneContents({
               path.points.map((point) => ({ ...point, radius: 15 })),
             ),
           ];
-          setCamera(
-            fitViewport(bounds, {
-              width: entry.contentRect.width,
-              height: entry.contentRect.height,
-              padding: 40,
-              ...limits,
-            }).viewport,
-          );
+          const fitted = fitViewport(bounds, {
+            width: entry.contentRect.width,
+            height: entry.contentRect.height,
+            padding: 40,
+            ...limits,
+          }).viewport;
+          initialFitCamera.current = fitted;
+          setCamera(fitted);
         }
       }
     });
