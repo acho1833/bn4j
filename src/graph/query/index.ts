@@ -28,13 +28,24 @@ export interface QueryState {
   readonly graph: Graph;
   readonly status: QueryStatus;
   readonly error: "read" | "merge" | "validation" | "decode" | null;
+  readonly attempt: {
+    readonly startedAt: number;
+    readonly finishedAt: number | null;
+    readonly requestMs: number | null;
+  } | null;
   readonly result: {
     readonly operation: "initial" | "neighborhood";
     readonly empty: boolean;
     readonly noNewNeighbors: boolean;
+    readonly addedNeighbors: number;
+    readonly relationshipRecords: number;
     readonly partial: boolean;
     readonly exhausted: boolean;
     readonly execution: ReadPage["execution"];
+    readonly observedAt: number;
+    readonly recordCount: number;
+    readonly requestMs: number | null;
+    readonly summary: ReadPage["summary"] | null;
   } | null;
 }
 const keyOf = (scope: NeighborhoodScope) =>
@@ -45,6 +56,16 @@ const PageSchema = Schema.Struct({
   graph: GraphSchema,
   recordCount: Schema.Number,
   hasMore: Schema.Boolean,
+  summary: Schema.optional(
+    Schema.Struct({
+      availableAfterMs: Schema.NullOr(
+        Schema.Finite.check(Schema.makeFilter<number>((n) => n >= 0)),
+      ),
+      consumedAfterMs: Schema.NullOr(
+        Schema.Finite.check(Schema.makeFilter<number>((n) => n >= 0)),
+      ),
+    }),
+  ),
   execution: Schema.Struct({
     template: Schema.String,
     parameters: Schema.Record(
@@ -60,12 +81,16 @@ const PageSchema = Schema.Struct({
 });
 
 /** Explicit live reads only. Owns data, never camera, pins, selection or sample data. */
-export function createLiveQuery(client: ReadClient) {
+export function createLiveQuery(
+  client: ReadClient,
+  clock = { now: () => performance.now(), observedAt: () => Date.now() },
+) {
   let state: QueryState = {
     source: "live",
     graph: emptyGraph,
     status: "idle",
     error: null,
+    attempt: null,
     result: null,
   };
   let generation = 0;
@@ -82,7 +107,14 @@ export function createLiveQuery(client: ReadClient) {
     const previous = active;
     active = null;
     previous?.controller.abort();
-    if (state.status === "loading") state = { ...state, status: "cancelled" };
+    if (state.status === "loading")
+      state = {
+        ...state,
+        status: "cancelled",
+        attempt: state.attempt
+          ? { ...state.attempt, finishedAt: clock.observedAt() }
+          : null,
+      };
   }
   function setScope(scope: NeighborhoodScope | null) {
     const key = scope ? keyOf(scope) : null;
@@ -107,7 +139,22 @@ export function createLiveQuery(client: ReadClient) {
       if (token === generation) cancel();
     };
     signal?.addEventListener("abort", abort, { once: true });
-    state = { ...state, status: "loading", error: null };
+    const started = clock.now();
+    let requestMs: number | null = null;
+    const duration = () => {
+      const elapsed = clock.now() - started;
+      return Number.isFinite(elapsed) && elapsed >= 0 ? elapsed : null;
+    };
+    state = {
+      ...state,
+      status: "loading",
+      error: null,
+      attempt: {
+        startedAt: clock.observedAt(),
+        finishedAt: null,
+        requestMs: null,
+      },
+    };
     // Defer execution so active is installed before synchronous failures/aborts.
     const promise = Promise.resolve()
       .then(async () => {
@@ -120,7 +167,16 @@ export function createLiveQuery(client: ReadClient) {
         });
         const response = await Effect.runPromise(
           Effect.tryPromise({
-            try: () => Promise.race([read(controller.signal), interrupted]),
+            try: async () => {
+              try {
+                return await Promise.race([
+                  read(controller.signal),
+                  interrupted,
+                ]);
+              } finally {
+                if (!controller.signal.aborted) requestMs = duration();
+              }
+            },
             catch: () => "read" as const,
           }).pipe(
             Effect.flatMap((page) =>
@@ -136,8 +192,15 @@ export function createLiveQuery(client: ReadClient) {
         );
         controller.signal.removeEventListener("abort", stop);
         if (token !== generation) return;
+        const attempt = state.attempt
+          ? {
+              ...state.attempt,
+              finishedAt: clock.observedAt(),
+              requestMs,
+            }
+          : null;
         if ("error" in response) {
-          state = { ...state, status: "error", error: response.error };
+          state = { ...state, attempt, status: "error", error: response.error };
           return;
         }
         const page = response.page;
@@ -153,7 +216,7 @@ export function createLiveQuery(client: ReadClient) {
           ),
         );
         if ("error" in merged) {
-          state = { ...state, status: "error", error: merged.error };
+          state = { ...state, attempt, status: "error", error: merged.error };
           return;
         }
         const noNewNeighbors =
@@ -161,6 +224,10 @@ export function createLiveQuery(client: ReadClient) {
           merged.graph.nodes.length === state.graph.nodes.length &&
           merged.graph.relationships.length ===
             state.graph.relationships.length;
+        const previousIds = new Set(state.graph.nodes.map((node) => node.id));
+        const addedNeighbors = page.graph.nodes.filter(
+          (node) => !previousIds.has(node.id),
+        ).length;
         if (operation === "initial") {
           cursors.clear();
           scopeKey = null;
@@ -171,13 +238,20 @@ export function createLiveQuery(client: ReadClient) {
           graph: merged.graph,
           status: "success",
           error: null,
+          attempt,
           result: {
             operation,
             empty: merged.graph.nodes.length === 0,
             noNewNeighbors,
+            addedNeighbors,
+            relationshipRecords: page.graph.relationships.length,
             partial: page.hasMore,
             exhausted: !page.paging.hasMore,
             execution: page.execution,
+            observedAt: clock.observedAt(),
+            recordCount: page.recordCount,
+            requestMs,
+            summary: page.summary ?? null,
           },
         };
       })
@@ -190,7 +264,7 @@ export function createLiveQuery(client: ReadClient) {
   }
   function invalid() {
     cancel();
-    state = { ...state, status: "error", error: "validation" };
+    state = { ...state, status: "error", error: "validation", attempt: null };
     return Promise.resolve();
   }
   return {

@@ -4,32 +4,160 @@ import {
   Fragment,
   type KeyboardEvent,
   type ReactNode,
+  useCallback,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
 import { Button } from "@/components/ui/button";
+import { EvidenceGraphContext } from "../evidence/context";
+import { EvidencePanel } from "../evidence/panel";
+import { loadedEvidence } from "../evidence/state";
 import type { Graph } from "../model";
+import type { ProjectionFilter } from "../model/projection";
 import { nodeCaption } from "./caption";
+import { compareNodes } from "./comparison";
+import { ComparisonPanel } from "./comparison-panel";
+import {
+  type ComparisonPanelState,
+  updateComparisonPanel,
+} from "./comparison-panel-state";
+import {
+  type ComparisonView,
+  ComparisonWorkspaceContext,
+  comparisonHighlights,
+} from "./comparison-workspace";
+import { ExplorationProvider } from "./exploration-context";
+import { ExplorationExampleWorkspace } from "./exploration-example-workspace";
+import { ExplorationPanel } from "./exploration-panel";
 import { type EntitySelection, resolveSelection } from "./selection";
 
 export interface GraphWorkspaceProps {
   graph: Graph;
+  /** Full loaded scope when graph is a display-filtered projection. */
+  loadedGraph?: Graph;
   selection: EntitySelection | null;
   onSelectionChange: (selection: EntitySelection | null) => void;
   /** Renderer integration point. Selection stays owned by the caller. */
   children?: ReactNode;
   provenance?: string;
+  offerExample?: boolean;
+  idPrefix?: string;
+  theme?: "light" | "dark";
+  /** Optional session-owned local projection; omission preserves local state. */
+  filter?: ProjectionFilter;
+  onFilterChange?: (filter: ProjectionFilter) => void;
 }
 
 export function GraphWorkspace({
   graph,
+  loadedGraph = graph,
   selection,
   onSelectionChange,
   children,
   provenance = "Sample data · no database connection",
+  offerExample = true,
+  idPrefix = "",
+  theme = "dark",
+  filter: controlledFilter,
+  onFilterChange,
 }: GraphWorkspaceProps) {
+  const [localFilter, setLocalFilter] = useState<ProjectionFilter>({});
+  const filter = controlledFilter ?? localFilter;
+  function setFilter(next: ProjectionFilter) {
+    if (controlledFilter === undefined) setLocalFilter(next);
+    onFilterChange?.(next);
+  }
+  const membership = useMemo(
+    () => loadedEvidence(graph, provenance, filter),
+    [graph, provenance, filter],
+  );
+  const selected = resolveSelection(graph, selection);
+  const visibleSelection =
+    selection?.kind === "node"
+      ? membership.nodes.some((node) => node.id === selection.id)
+      : membership.relationships.some((record) => record.id === selection?.id);
+  const projection = {
+    ...membership,
+    selection: !selection
+      ? { state: "none" as const }
+      : !selected
+        ? { state: "missing" as const, selection }
+        : {
+            state: visibleSelection
+              ? ("visible" as const)
+              : ("filtered-out" as const),
+            selection,
+            entity: selected.entity,
+          },
+  };
+  const visibleGraph = useMemo<Graph>(
+    () => ({
+      nodes: membership.nodes,
+      relationships: membership.relationships,
+    }),
+    [membership],
+  );
+  const [comparison, setComparison] = useState<ComparisonPanelState>({
+    aId: null,
+    bId: null,
+    direction: "outgoing",
+    differencesOnly: false,
+  });
+  const saved = useRef<{
+    selection: EntitySelection | null;
+    focus: HTMLElement | null;
+    collapsedKey: string | null;
+  } | null>(null);
+  const view = useRef<ComparisonView | null>(null);
+  const registerView = useCallback((adapter: ComparisonView) => {
+    view.current = adapter;
+    return () => {
+      if (view.current === adapter) view.current = null;
+    };
+  }, []);
+  const evidence = useMemo(
+    () =>
+      comparison.aId === null || comparison.bId === null
+        ? null
+        : compareNodes(loadedGraph, comparison.aId, comparison.bId, comparison),
+    [loadedGraph, comparison],
+  );
+  const highlights = comparisonHighlights(evidence);
+  function captureComparison() {
+    if (saved.current) return;
+    saved.current = {
+      selection,
+      collapsedKey,
+      focus:
+        document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null,
+    };
+    view.current?.capture();
+  }
+  function pick(slot: "a" | "b", id: string) {
+    captureComparison();
+    setComparison((current) =>
+      updateComparisonPanel(current, { type: "pick", slot, id }),
+    );
+  }
+  function focusEntity(target: EntitySelection | null) {
+    const buttons = Array.from(
+      list.current?.querySelectorAll<HTMLButtonElement>(
+        "button[data-entity-id]",
+      ) ?? [],
+    );
+    const button =
+      buttons.find(
+        (button) =>
+          button.dataset.kind === target?.kind &&
+          button.dataset.entityId === target?.id,
+      ) ?? buttons[0];
+    (button ?? list.current)?.focus({ preventScroll: true });
+  }
   const [collapsedKey, setCollapsedKey] = useState<string | null>(null);
   const selectionKey = selection
     ? JSON.stringify([selection.kind, selection.id])
@@ -48,17 +176,17 @@ export function GraphWorkspace({
       heading?.scrollIntoView({ block: "start", inline: "nearest" });
     }
   }, [revealRequest]);
-  const resolved = resolveSelection(graph, selection);
+  const resolved = resolveSelection(loadedGraph, selection);
   const entries = [
-    ...graph.nodes.map((entity) => ({ kind: "node" as const, entity })),
-    ...graph.relationships.map((entity) => ({
+    ...visibleGraph.nodes.map((entity) => ({ kind: "node" as const, entity })),
+    ...visibleGraph.relationships.map((entity) => ({
       kind: "relationship" as const,
       entity,
     })),
   ];
 
   function nodeName(id: string) {
-    return nodeCaption(graph, id);
+    return nodeCaption(loadedGraph, id);
   }
 
   function close() {
@@ -96,15 +224,19 @@ export function GraphWorkspace({
     buttons[next]?.focus();
   }
 
-  return (
+  const [exampleOpen, setExampleOpen] = useState(false);
+  const workspace = (
     <div
       className={`investigation ${resolved && expanded ? "with-inspector" : ""}`}
     >
-      <section className="entity-panel" aria-labelledby="entities-heading">
+      <section
+        className="entity-panel"
+        aria-labelledby={`${idPrefix}entities-heading`}
+      >
         <div className="panel-heading">
           <div>
             <span className="eyebrow">RESULT EXPLORER</span>
-            <h2 id="entities-heading">
+            <h2 id={`${idPrefix}entities-heading`}>
               Entities <span className="muted">{entries.length}</span>
             </h2>
           </div>
@@ -113,7 +245,7 @@ export function GraphWorkspace({
         <p className="list-help">
           Tab to explore · ↑ ↓ to move · Enter to inspect
         </p>
-        <div ref={list} className="entity-list">
+        <div ref={list} className="entity-list" tabIndex={-1}>
           {entries.map(({ kind, entity }, index) => {
             const active =
               selection?.kind === kind && selection.id === entity.id;
@@ -174,11 +306,43 @@ export function GraphWorkspace({
                     ›
                   </span>
                 </Button>
+                {kind === "node" && (
+                  <fieldset
+                    aria-label={`Compare node ${JSON.stringify(entity.id)}`}
+                  >
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => pick("a", entity.id)}
+                    >
+                      Use as A
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => pick("b", entity.id)}
+                    >
+                      Use as B
+                    </Button>
+                  </fieldset>
+                )}
+                {(kind === "node"
+                  ? highlights.nodes
+                  : highlights.relationships
+                ).has(entity.id) && (
+                  <span>
+                    {(kind === "node"
+                      ? highlights.nodes
+                      : highlights.relationships
+                    ).get(entity.id)}{" "}
+                    comparison evidence
+                  </span>
+                )}
                 {active && (
                   <Button
                     type="button"
                     className="view-details"
-                    aria-controls="entity-inspector"
+                    aria-controls={`${idPrefix}entity-inspector`}
                     aria-expanded={expanded}
                     onClick={() => {
                       setCollapsedKey(null);
@@ -206,39 +370,59 @@ export function GraphWorkspace({
         </div>
       </section>
 
-      <section className="graph-panel" aria-labelledby="graph-heading">
+      <section
+        className="graph-panel"
+        aria-labelledby={`${idPrefix}graph-heading`}
+      >
         <div className="panel-heading">
           <div>
             <span className="eyebrow">INVESTIGATION CANVAS</span>
-            <h2 id="graph-heading">Graph</h2>
+            <h2 id={`${idPrefix}graph-heading`}>Graph</h2>
           </div>
           <span className="status-pill">
             <span />
             {children ? "Graph view" : "Renderer not connected"}
           </span>
         </div>
+        <ExplorationPanel
+          graph={visibleGraph}
+          selection={selection}
+          onSelectionChange={onSelectionChange}
+          provenance={`${provenance} · ${visibleGraph.relationships.length} / ${graph.relationships.length} loaded relationship records visible`}
+        />
         <div className="graph-content">
-          {children ?? (
-            <div className="canvas-empty">
-              <div className="canvas-symbol" aria-hidden="true">
-                ↗
+          <EvidencePanel
+            graph={graph}
+            projection={projection}
+            filter={filter}
+            onFilterChange={setFilter}
+            selection={selection}
+            onSelectionChange={onSelectionChange}
+          />
+          <EvidenceGraphContext value={visibleGraph}>
+            {children ?? (
+              <div className="canvas-empty">
+                <div className="canvas-symbol" aria-hidden="true">
+                  ↗
+                </div>
+                <span className="eyebrow">ROOM FOR THE BIG PICTURE</span>
+                <h3>Your graph belongs here.</h3>
+                <p>
+                  The renderer is not connected yet. Every entity is available
+                  in the list, ready to inspect with your keyboard.
+                </p>
+                <a href={`#${idPrefix}entities-heading`}>
+                  Explore the entity list <span aria-hidden="true">↖</span>
+                </a>
               </div>
-              <span className="eyebrow">ROOM FOR THE BIG PICTURE</span>
-              <h3>Your graph belongs here.</h3>
-              <p>
-                The renderer is not connected yet. Every entity is available in
-                the list, ready to inspect with your keyboard.
-              </p>
-              <a href="#entities-heading">
-                Explore the entity list <span aria-hidden="true">↖</span>
-              </a>
-            </div>
-          )}
+            )}
+          </EvidenceGraphContext>
         </div>
         <div className="canvas-footer">
           <span>
-            {graph.nodes.length} nodes · {graph.relationships.length}{" "}
-            relationships
+            {visibleGraph.nodes.length} / {graph.nodes.length} nodes ·{" "}
+            {visibleGraph.relationships.length} / {graph.relationships.length}{" "}
+            relationship records visible / loaded
           </span>
           <span>{provenance}</span>
         </div>
@@ -246,7 +430,7 @@ export function GraphWorkspace({
 
       {resolved && (
         <aside
-          id="entity-inspector"
+          id={`${idPrefix}entity-inspector`}
           className={`inspector ${expanded ? "" : "collapsed"}`}
           aria-label="Entity inspector"
           onKeyDown={(event) => {
@@ -382,5 +566,66 @@ export function GraphWorkspace({
         </aside>
       )}
     </div>
+  );
+  return (
+    <ComparisonWorkspaceContext
+      value={{
+        pick,
+        evidence,
+        registerView,
+        aId: comparison.aId,
+        bId: comparison.bId,
+      }}
+    >
+      <ExplorationProvider>
+        {offerExample && (
+          <div className="exploration">
+            <Button
+              variant="outline"
+              aria-expanded={exampleOpen}
+              onClick={() => setExampleOpen(!exampleOpen)}
+            >
+              {exampleOpen
+                ? "Close built-in route example"
+                : "Open built-in route example"}
+            </Button>
+            {exampleOpen && <ExplorationExampleWorkspace theme={theme} />}
+          </div>
+        )}
+        <div hidden={exampleOpen}>{workspace}</div>
+      </ExplorationProvider>
+      <ComparisonPanel
+        graph={loadedGraph}
+        visibleNodeIds={new Set(visibleGraph.nodes.map((node) => node.id))}
+        visibleRelationshipIds={
+          new Set(visibleGraph.relationships.map((record) => record.id))
+        }
+        state={comparison}
+        onChange={(next, action) => {
+          if (action.type === "pick" && action.id !== null) captureComparison();
+          setComparison(next);
+        }}
+        onSelectionChange={(target) => {
+          setCollapsedKey(null);
+          onSelectionChange(target);
+        }}
+        onRestore={() => {
+          if (saved.current) {
+            onSelectionChange(saved.current.selection);
+            setCollapsedKey(saved.current.collapsedKey);
+          }
+          view.current?.restore();
+        }}
+        onFocusRequest={(reason, target) => {
+          if (reason === "clear") {
+            const previous = saved.current;
+            saved.current = null;
+            if (previous?.focus?.isConnected)
+              previous.focus.focus({ preventScroll: true });
+            else focusEntity(previous?.selection ?? selection);
+          } else focusEntity(target);
+        }}
+      />
+    </ComparisonWorkspaceContext>
   );
 }

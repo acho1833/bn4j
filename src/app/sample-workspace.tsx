@@ -1,20 +1,23 @@
 "use client";
 
 import { createTRPCClient, httpLink } from "@trpc/client";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { CatalogPanel } from "../graph/catalog/panel";
 import { nodeCaption as sourceName } from "../graph/inspector/caption";
 import type { EntitySelection } from "../graph/inspector/selection";
 import { GraphWorkspace } from "../graph/inspector/workspace";
 import type { Graph } from "../graph/model";
 import type { NeighborhoodScope } from "../graph/query";
-import {
-  createWorkspaceQuery,
-  scopeIdentity,
-  type WorkspaceRequest,
-} from "../graph/query/workspace";
-import { WorkspaceScene } from "../graph/view/workspace-scene";
+import { ReadDiagnostics } from "../graph/query/read-diagnostics";
+import { SessionDraft } from "../graph/query/session-draft";
+import { scopeIdentity, type WorkspaceRequest } from "../graph/query/workspace";
+import { InvestigationScene } from "../graph/view/workspace-scene";
+import { syntheticOperations } from "../graph/workspaces/client";
+import { WorkspaceTabStrip } from "../graph/workspaces/tab-strip";
+import { activeInvestigationStatus } from "../graph/workspaces/tab-strip-state";
 import type { AppRouter } from "../server/router";
+import { createSampleTabs } from "./sample-tabs";
 import "../graph/view/workspace.css";
 
 function describe(request: WorkspaceRequest | null, graph: Graph) {
@@ -25,27 +28,163 @@ function describe(request: WorkspaceRequest | null, graph: Graph) {
 }
 
 export function SampleWorkspace({ sample }: { sample: Graph }) {
-  const [live] = useState(() =>
-    createWorkspaceQuery(
-      createTRPCClient<AppRouter>({ links: [httpLink({ url: "/api/trpc" })] }),
+  const [client] = useState(() =>
+    createTRPCClient<AppRouter>({ links: [httpLink({ url: "/api/trpc" })] }),
+  );
+  const [tabs] = useState(() =>
+    createSampleTabs(sample, client, () =>
+      syntheticOperations(client.workspaces, sample),
     ),
   );
-  const [state, setState] = useState(live.getState);
-  const [mode, setMode] = useState<"sample" | "live">("sample");
-  const [selection, setSelection] = useState<EntitySelection | null>(null);
+  const [tabState, setTabState] = useState(tabs.summary);
   const [theme, setTheme] = useState<"light" | "dark">("dark");
-  const [direction, setDirection] =
-    useState<NeighborhoodScope["direction"]>("both");
-  const [relationshipType, setRelationshipType] = useState("");
-  const [limit, setLimit] = useState(25);
+  const refresh = useCallback(() => setTabState(tabs.summary()), [tabs]);
+  useEffect(() => {
+    let mounted = true;
+    void tabs
+      .initialize()
+      .then(() => {
+        if (mounted) refresh();
+      })
+      .catch(() => {
+        if (mounted) refresh();
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [tabs, refresh]);
+  return (
+    <main className="workspace" data-theme={theme}>
+      <WorkspaceTabStrip
+        controller={tabs.controller}
+        state={{ ...tabState, failure: null }}
+        onRefresh={refresh}
+        panelId="active-investigation"
+      />
+      <p className="workspace-session-notice">
+        Session drafts only · closing a tab keeps its investigation until reload
+        unless explicitly saved. Camera, pins and placements stay with each
+        investigation; local filters stay with each investigation and source
+        until an unrelated graph replacement. Filters are session-only by
+        default: use Save sample including filters to explicitly include them.
+        Save sample stores the named built-in synthetic graph, camera, pins,
+        placements and selection in unencrypted local workspace storage. Drafts
+        and favorites are never included. Live data cannot be saved here. Only
+        the last active saved sample restores; no live query runs on open. Saved
+        time uses this device's clock and survives reload for new saves; older
+        saves have unknown time. Restored samples are marked stale.
+      </p>
+      <Button
+        onClick={() => {
+          const pending = tabs.save();
+          refresh();
+          void pending.finally(refresh);
+        }}
+      >
+        Save sample
+      </Button>
+      <Button
+        disabled={tabs.current().view.mode !== "sample"}
+        onClick={() => {
+          const pending = tabs.save({ includeFilters: true });
+          refresh();
+          void pending.finally(refresh);
+        }}
+      >
+        Save sample including filters
+      </Button>
+      <Button
+        onClick={() => {
+          const session = tabs.current();
+          tabs.filter(session.key, session.view.mode).onFilterChange({});
+          refresh();
+        }}
+      >
+        Clear local filters
+      </Button>
+      <p
+        role="status"
+        aria-label="Active investigation status"
+        aria-live="polite"
+      >
+        {activeInvestigationStatus(tabState)}
+      </p>
+      <section
+        id="active-investigation"
+        aria-label={`Active workspace: ${tabs.current().name}`}
+      >
+        <ActiveInvestigation
+          key={tabs.consumerKey()}
+          tabs={tabs}
+          client={client}
+          theme={theme}
+          setTheme={setTheme}
+          onRefresh={refresh}
+        />
+      </section>
+    </main>
+  );
+}
+
+function ActiveInvestigation({
+  tabs,
+  client,
+  theme,
+  setTheme,
+  onRefresh,
+}: {
+  tabs: ReturnType<typeof createSampleTabs>;
+  client: ReturnType<typeof createTRPCClient<AppRouter>>;
+  theme: "light" | "dark";
+  setTheme: (theme: "light" | "dark") => void;
+  onRefresh: () => void;
+}) {
+  const [session] = useState(tabs.current);
+  const { sample, live } = session;
+  const [state, setState] = useState(live.getState);
+  const [mode, setMode] = useState(session.view.mode);
+  const [selection, setSelection] = useState<EntitySelection | null>(
+    session.view.selection,
+  );
+  const [direction, setDirection] = useState<NeighborhoodScope["direction"]>(
+    session.view.direction,
+  );
+  const [relationshipType, setRelationshipType] = useState(
+    session.view.relationshipType,
+  );
+  const [limit, setLimit] = useState(session.view.limit);
   const [loadingVisible, setLoadingVisible] = useState(false);
-  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(session.view.detailsOpen);
+  useEffect(() => {
+    tabs.updateView(session.key, {
+      mode,
+      selection,
+      direction,
+      relationshipType,
+      limit,
+      detailsOpen,
+    });
+    onRefresh();
+  }, [
+    session,
+    mode,
+    selection,
+    direction,
+    relationshipType,
+    limit,
+    detailsOpen,
+    onRefresh,
+    tabs,
+  ]);
   const detailsTrigger = useRef<HTMLButtonElement>(null);
   function closeDetails() {
     setDetailsOpen(false);
     detailsTrigger.current?.focus();
   }
   const graph = mode === "sample" ? sample : state.graph;
+  const { sceneState } = tabs.scene(session.key, mode, onRefresh);
+  const draft = tabs.draft(session.key, mode);
+  const localFilters = tabs.filter(session.key, mode);
   const scope: NeighborhoodScope | null =
     selection?.kind === "node"
       ? {
@@ -96,20 +235,14 @@ export function SampleWorkspace({ sample }: { sample: Graph }) {
     );
   }
   async function run(request: WorkspaceRequest) {
-    const prior = live.getState().result;
-    const pending = live.run(request);
+    const pending = tabs.run(session.key, request);
     setState(live.getState());
-    await pending;
+    if (!(await pending)) return;
     const next = live.getState();
     setState(next);
-    if (
-      next.status === "success" &&
-      next.result !== prior &&
-      mode === "sample"
-    ) {
-      setMode("live");
-      setSelection(null);
-    }
+    setMode(session.view.mode);
+    setSelection(session.view.selection);
+    onRefresh();
   }
   const status =
     mode === "sample" &&
@@ -134,7 +267,7 @@ export function SampleWorkspace({ sample }: { sample: Graph }) {
     ...new Set(graph.relationships.map((edge) => edge.type)),
   ].sort();
   return (
-    <main className="workspace" data-theme={theme}>
+    <>
       <header className="topbar">
         <a href="#main-workspace" className="brand">
           <span className="brand-mark" aria-hidden="true">
@@ -201,7 +334,7 @@ export function SampleWorkspace({ sample }: { sample: Graph }) {
           <Button
             variant="outline"
             onClick={() => {
-              live.cancel();
+              tabs.showSample(session.key);
               setState(live.getState());
               setMode("sample");
               setSelection(null);
@@ -249,9 +382,17 @@ export function SampleWorkspace({ sample }: { sample: Graph }) {
             aria-controls="query-details"
             onClick={() => setDetailsOpen(!detailsOpen)}
           >
-            Query details
+            Filters & Cypher · Query details
           </Button>
         </nav>
+        <ReadDiagnostics
+          state={state}
+          displayed={{
+            source: mode,
+            nodes: graph.nodes.length,
+            relationships: graph.relationships.length,
+          }}
+        />
         <p className="query-scope">
           {scope
             ? `Selected source: ${sourceName(graph, scope.nodeId)} · ${direction} · ${relationshipType || "all types"}`
@@ -286,6 +427,23 @@ export function SampleWorkspace({ sample }: { sample: Graph }) {
               page. Selection never fetches. Filters apply to future reads;
               loaded records remain recoverable.
             </p>
+            <CatalogPanel
+              graph={graph}
+              source={JSON.stringify([
+                mode,
+                "neo4j",
+                selection?.kind,
+                selection?.id,
+              ])}
+              online={mode === "live"}
+              client={client.catalog}
+              onChooseType={(type) => {
+                setRelationshipType(type);
+                updateScope(
+                  scope ? { ...scope, relationshipType: type } : null,
+                );
+              }}
+            />
             <div className="query-actions">
               <label>
                 Direction{" "}
@@ -358,8 +516,30 @@ export function SampleWorkspace({ sample }: { sample: Graph }) {
               Types suggested from loaded data; enter an exact type for unseen
               data.
             </p>
+            {scope && (
+              <details>
+                <summary>Preview expansion request</summary>
+                <p>
+                  Draft only. Expand selected node explicitly to execute this
+                  fixed read-only request.
+                </p>
+                <pre>
+                  {JSON.stringify(
+                    { operation: "neighborhood", scope, limit },
+                    null,
+                    2,
+                  )}
+                </pre>
+              </details>
+            )}
             {activePage && (
               <p>
+                Added {activePage.addedNeighbors} neighbors ·{" "}
+                {activePage.relationshipRecords} relationship records on this
+                page.{" "}
+                {activePage.relationshipRecords === 0
+                  ? "No matching relationship records for this source, direction and type on this page. This does not imply database-wide absence. "
+                  : ""}
                 {activePage.partial
                   ? "More relationship records available."
                   : "No more records in this scope."}{" "}
@@ -403,6 +583,14 @@ export function SampleWorkspace({ sample }: { sample: Graph }) {
               </>
             )}
           </details>
+          <SessionDraft
+            key={mode}
+            {...draft}
+            onChange={(next) => {
+              draft.onChange(next);
+              onRefresh();
+            }}
+          />
           {scope && (
             <details className="read-controls">
               <summary>Exact source ID</summary>
@@ -412,7 +600,13 @@ export function SampleWorkspace({ sample }: { sample: Graph }) {
         </fieldset>
       </section>
       <GraphWorkspace
+        theme={theme}
         graph={graph}
+        filter={localFilters.filter}
+        onFilterChange={(next) => {
+          localFilters.onFilterChange(next);
+          onRefresh();
+        }}
         selection={selection}
         onSelectionChange={chooseSelection}
         provenance={
@@ -421,9 +615,9 @@ export function SampleWorkspace({ sample }: { sample: Graph }) {
             : "Live data · retained successful reads"
         }
       >
-        <WorkspaceScene
-          key={mode}
+        <InvestigationScene
           graph={graph}
+          sceneState={sceneState}
           selection={selection}
           onSelectionChange={chooseSelection}
           theme={theme}
@@ -437,6 +631,6 @@ export function SampleWorkspace({ sample }: { sample: Graph }) {
             : "Live investigation · Read-only server presets"}
         </span>
       </footer>
-    </main>
+    </>
   );
 }

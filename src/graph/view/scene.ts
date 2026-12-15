@@ -4,6 +4,7 @@ import {
   type PositionedNode,
 } from "../geometry";
 import type { Graph } from "../model";
+import { RelationshipGroups } from "./relationship-groups";
 
 export interface EdgePath {
   id: string;
@@ -94,20 +95,17 @@ export function overlaps(nodes: readonly PositionedNode[]) {
 export function edgePaths(
   graph: Graph,
   nodes: readonly PositionedNode[],
+  grouping = new RelationshipGroups(graph.relationships),
 ): EdgePath[] {
   const byId = new Map(nodes.map((node) => [node.id, node]));
-  const groups = new Map<string, string[]>();
-  for (const edge of graph.relationships) {
-    const key = JSON.stringify([edge.source, edge.target].sort());
-    groups.set(key, [...(groups.get(key) ?? []), edge.id]);
-  }
   return graph.relationships.flatMap((edge) => {
     const source = byId.get(edge.source);
     const target = byId.get(edge.target);
     if (!source || !target) return [];
-    const group =
-      groups.get(JSON.stringify([edge.source, edge.target].sort())) ?? [];
-    const index = group.indexOf(edge.id);
+    const location = grouping.relationship(edge.id);
+    if (!location) return [];
+    const group = location.group.relationships;
+    const index = location.ordinal;
     const points: Point[] = [];
     // A coincident drag still needs finite geometry until overlap recovery.
     if (

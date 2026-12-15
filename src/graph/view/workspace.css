@@ -90,6 +90,28 @@
 .scene-help {
   color: var(--foreground);
 }
+.relationship-groups,
+.relationship-records {
+  padding: 10px 12px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.relationship-groups summary {
+  cursor: pointer;
+  padding: 6px 0;
+}
+.relationship-groups button,
+.relationship-records button {
+  display: block;
+  width: 100%;
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+  margin: 6px 0;
+  padding: 8px;
+}
 .scene-answer {
   color: var(--foreground);
 }

@@ -45,6 +45,39 @@ const r = new neo4j.types.Relationship(
 const record = { get: (key: string) => ({ n, m, r })[key as "n" | "m" | "r"] };
 
 describe("bounded disposable reader", () => {
+  it("copies only measured driver summary timings without inventing missing values", async () => {
+    const s = setup(async () => ({
+      records: [],
+      summary: {
+        resultAvailableAfter: neo4j.int(0),
+        resultConsumedAfter: 17,
+      },
+    }));
+    expect(
+      (await Effect.runPromise(s.read({ operation: "graphPage", limit: 1 })))
+        .summary,
+    ).toEqual({ availableAfterMs: 0, consumedAfterMs: 17 });
+    const missing = setup(async () => ({
+      records: [],
+      summary: {
+        resultConsumedAfter: -1,
+      },
+    }));
+    expect(
+      (
+        await Effect.runPromise(
+          missing.read({ operation: "graphPage", limit: 1 }),
+        )
+      ).summary,
+    ).toEqual({ availableAfterMs: null, consumedAfterMs: null });
+    expect(
+      (
+        await Effect.runPromise(
+          setup().read({ operation: "graphPage", limit: 1 }),
+        )
+      ).summary,
+    ).toBeUndefined();
+  });
   it("times out a stalled read and closes resources", async () => {
     vi.useFakeTimers();
     try {

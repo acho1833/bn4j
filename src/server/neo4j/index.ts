@@ -44,6 +44,10 @@ export interface GraphPage {
   readonly graph: Graph;
   readonly recordCount: number;
   readonly hasMore: boolean;
+  readonly summary?: {
+    readonly availableAfterMs: number | null;
+    readonly consumedAfterMs: number | null;
+  };
   readonly execution: {
     readonly template: string;
     readonly parameters: Readonly<Record<string, string | number | null>>;
@@ -70,7 +74,13 @@ export interface ReadSession {
       after?: string | null;
     },
     config: { timeout: number },
-  ): PromiseLike<{ records: readonly { get(key: string): unknown }[] }>;
+  ): PromiseLike<{
+    records: readonly { get(key: string): unknown }[];
+    summary?: {
+      resultAvailableAfter?: unknown;
+      resultConsumedAfter?: unknown;
+    };
+  }>;
   close(): Promise<void>;
 }
 export interface ReadDriver {
@@ -88,6 +98,17 @@ const connect: Connect = (uri, username, password) =>
     connectionAcquisitionTimeout: 5_000,
     maxTransactionRetryTime: 0,
   }) as Driver;
+
+function summaryDuration(input: unknown): number | null {
+  const value = neo4j.isInt(input)
+    ? input.inSafeRange()
+      ? input.toNumber()
+      : null
+    : input;
+  return typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? value
+    : null;
+}
 
 function classify(error: unknown): ReadFailure {
   if (error instanceof ReadFailure) return error;
@@ -249,6 +270,18 @@ export function createReader(
               relationships: [...relationships.values()],
             },
             recordCount: Math.min(result.records.length, request.limit),
+            ...(result.summary
+              ? {
+                  summary: {
+                    availableAfterMs: summaryDuration(
+                      result.summary.resultAvailableAfter,
+                    ),
+                    consumedAfterMs: summaryDuration(
+                      result.summary.resultConsumedAfter,
+                    ),
+                  },
+                }
+              : {}),
             hasMore: result.records.length > request.limit,
             execution: { template: query, parameters },
             paging: {
