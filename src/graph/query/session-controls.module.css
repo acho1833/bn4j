@@ -1,0 +1,87 @@
+.panel {
+  color-scheme: dark;
+  color: #e5e7eb;
+  background: #111827;
+  border: 1px solid #475569;
+  border-radius: 0.75rem;
+  padding: 1rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 0.875rem;
+}
+.panel h2,
+.panel h3 {
+  margin: 0.5rem 0;
+}
+.panel p {
+  color: #cbd5e1;
+}
+.panel input,
+.panel button {
+  font: inherit;
+  color: inherit;
+  background: #1e293b;
+  border: 1px solid #64748b;
+  border-radius: 0.375rem;
+  padding: 0.5rem;
+}
+.panel input:not([type="checkbox"]) {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0.5rem 0;
+}
+.panel button {
+  cursor: pointer;
+}
+.preview button {
+  margin: 0.25rem;
+}
+.panel button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.panel :focus-visible {
+  outline: 2px solid #93c5fd;
+  outline-offset: 3px;
+}
+.heading,
+.favorite {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+.heading {
+  justify-content: space-between;
+  margin-top: 1rem;
+}
+.favorite {
+  padding: 0.5rem 0;
+}
+.favorite span {
+  flex-basis: 100%;
+}
+.panel ul {
+  padding-left: 1.25rem;
+  max-height: 16rem;
+  overflow: auto;
+}
+.choice {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  margin: 0.75rem 0;
+}
+.preview {
+  border: 1px solid #64748b;
+  border-radius: 0.375rem;
+  padding: 0.75rem;
+  margin-top: 0.75rem;
+}
+.preview pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 12rem;
+  overflow: auto;
+}
