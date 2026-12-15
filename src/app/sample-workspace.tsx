@@ -13,6 +13,7 @@ import { ReadDiagnostics } from "../graph/query/read-diagnostics";
 import { SessionDraft } from "../graph/query/session-draft";
 import { scopeIdentity, type WorkspaceRequest } from "../graph/query/workspace";
 import { InvestigationScene } from "../graph/view/workspace-scene";
+import { syntheticOperations } from "../graph/workspaces/client";
 import { WorkspaceTabStrip } from "../graph/workspaces/tab-strip";
 import type { AppRouter } from "../server/router";
 import { createSampleTabs } from "./sample-tabs";
@@ -29,10 +30,28 @@ export function SampleWorkspace({ sample }: { sample: Graph }) {
   const [client] = useState(() =>
     createTRPCClient<AppRouter>({ links: [httpLink({ url: "/api/trpc" })] }),
   );
-  const [tabs] = useState(() => createSampleTabs(sample, client));
+  const [tabs] = useState(() =>
+    createSampleTabs(sample, client, () =>
+      syntheticOperations(client.workspaces, sample),
+    ),
+  );
   const [tabState, setTabState] = useState(tabs.summary);
   const [theme, setTheme] = useState<"light" | "dark">("dark");
   const refresh = useCallback(() => setTabState(tabs.summary()), [tabs]);
+  useEffect(() => {
+    let mounted = true;
+    void tabs
+      .initialize()
+      .then(() => {
+        if (mounted) refresh();
+      })
+      .catch(() => {
+        if (mounted) refresh();
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [tabs, refresh]);
   return (
     <main className="workspace" data-theme={theme}>
       <WorkspaceTabStrip
@@ -42,11 +61,42 @@ export function SampleWorkspace({ sample }: { sample: Graph }) {
         panelId="active-investigation"
       />
       <p className="workspace-session-notice">
-        Session drafts only · closing a tab keeps its investigation until
-        reload. Camera, pins and placements stay with each investigation; local
-        filters stay with each investigation and source until an unrelated graph
-        replacement. Saving and offline restore are not available yet.
+        Session drafts only · closing a tab keeps its investigation until reload
+        unless explicitly saved. Camera, pins and placements stay with each
+        investigation; local filters stay with each investigation and source
+        until an unrelated graph replacement. Filters are session-only: clear
+        local filters before saving. Save sample stores the named built-in
+        synthetic graph, camera, pins, placements and selection in unencrypted
+        local workspace storage. Drafts and favorites are never included. Live
+        data cannot be saved here. Only the last active saved sample restores;
+        no live query runs on open. Saved time is unknown after reload; restored
+        samples are marked stale.
       </p>
+      <Button
+        onClick={() => {
+          const pending = tabs.save();
+          refresh();
+          void pending.finally(refresh);
+        }}
+      >
+        Save sample
+      </Button>
+      <Button
+        onClick={() => {
+          const session = tabs.current();
+          tabs.filter(session.key, session.view.mode).onFilterChange({});
+          refresh();
+        }}
+      >
+        Clear local filters
+      </Button>
+      {tabState.failure === "approval" && (
+        <p role="status">
+          Workspace action refused. Only the approved sample with default local
+          filters can be saved. Clear local filters explicitly to save; existing
+          records and drafts are preserved.
+        </p>
+      )}
       <section
         id="active-investigation"
         aria-label={`Active workspace: ${tabs.current().name}`}
@@ -94,14 +144,14 @@ function ActiveInvestigation({
   const [loadingVisible, setLoadingVisible] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(session.view.detailsOpen);
   useEffect(() => {
-    session.view = {
+    tabs.updateView(session.key, {
       mode,
       selection,
       direction,
       relationshipType,
       limit,
       detailsOpen,
-    };
+    });
     onRefresh();
   }, [
     session,
@@ -112,6 +162,7 @@ function ActiveInvestigation({
     limit,
     detailsOpen,
     onRefresh,
+    tabs,
   ]);
   const detailsTrigger = useRef<HTMLButtonElement>(null);
   function closeDetails() {
