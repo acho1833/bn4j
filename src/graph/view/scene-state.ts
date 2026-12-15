@@ -36,7 +36,7 @@ export interface SceneStateBinding {
   readonly scope: SceneScope;
   readonly initialState?: unknown;
   /** Scoped payloads let the owner reject results after switching investigations. */
-  readonly onChange: (snapshot: SceneSnapshot) => void;
+  readonly onChange: (snapshot: SceneSnapshot, origin?: "initial-fit") => void;
 }
 
 export function sceneScopeKey(scope: SceneScope): string {

@@ -1,5 +1,5 @@
 import { createTRPCClient, httpLink } from "@trpc/client";
-import type { ComponentProps } from "react";
+import { Children, type ComponentProps, isValidElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
 import type { Graph } from "../graph/model";
@@ -171,6 +171,251 @@ function fixture(initial: Workspace[] = []) {
       ),
   };
 }
+
+async function explicitSavedTabRecovery(
+  layoutConflict = false,
+  disclose = false,
+  autoFit = false,
+  checkConsumer = false,
+) {
+  const a: Workspace = {
+    ...stored("A", 3),
+    state: {
+      ...sampleState(graph),
+      savedAt: 1_797_240_000_000,
+      selection: { kind: "node", id: "Ada" },
+    },
+  };
+  const b: Workspace = {
+    ...stored("B", 4),
+    state: {
+      ...sampleState(graph),
+      savedAt: 1_797_240_000_001,
+      selection: { kind: "node", id: "Grace" },
+    },
+  };
+  const f = fixture([a, b]);
+  const before = structuredClone([...f.rows]);
+  let layout: Layout = {
+    revision: 8,
+    activeId: "A",
+    tabs: [a, b].map(({ id, name, revision }) => ({ id, name, revision })),
+  };
+  const acknowledged: Layout[] = [];
+  let metadataWrites = 0;
+  f.overrides.set("workspaces.list", () => layout);
+  f.overrides.set("workspaces.setLayout", (input) => {
+    const request = input as Parameters<WorkspaceOperations["setLayout"]>[0];
+    expect(request.expectedRevision).toBe(layout.revision);
+    expect(request.ids).toEqual(["A", "B"]);
+    metadataWrites++;
+    if (layoutConflict && metadataWrites === 2)
+      return new Response(
+        JSON.stringify({
+          error: {
+            message: "Layout conflict",
+            code: -32009,
+            data: {
+              code: "CONFLICT",
+              httpStatus: 409,
+              path: "workspaces.setLayout",
+            },
+          },
+        }),
+        { status: 409, headers: { "content-type": "application/json" } },
+      );
+    layout = {
+      ...layout,
+      revision: layout.revision + 1,
+      activeId: request.activeId,
+    };
+    acknowledged.push(structuredClone(layout));
+    return layout;
+  });
+  const tabs = await f.tabs();
+  await tabs.initialize();
+  const aKey = tabs.current().key;
+  expect(tabs.current().view.selection).toEqual(a.state.selection);
+  const closedB = tabs.summary().closed.find((tab) => tab.name === "B");
+  if (!closedB) throw new Error("Missing B");
+  f.overrides.set("workspaces.load", () => {
+    throw new Error("offline");
+  });
+  await tabs.controller.activate(closedB.key);
+  expect(tabs.summary().failure).toBe("unavailable");
+  expect(activeInvestigationStatus(tabs.summary())).toMatch(
+    /failed.*retry the action when storage is available/i,
+  );
+  if (autoFit) {
+    const scene = tabs.scene(tabs.current().key, "sample").sceneState;
+    const positions = [
+      { id: "Ada", x: 1, y: 2, pinned: false },
+      { id: "Grace", x: 3, y: 4, pinned: false },
+    ];
+    scene.onChange({
+      scope: scene.scope,
+      camera: { x: 270, y: 260, scale: 1 },
+      positions,
+    });
+    scene.onChange(
+      { scope: scene.scope, camera: { x: 200, y: 150, scale: 2 }, positions },
+      "initial-fit",
+    );
+    expect(tabs.current().view.detailsOpen).toBe(false);
+  }
+  if (disclose) {
+    const failed = tabs.current();
+    expect(failed.view.detailsOpen).toBe(false);
+    tabs.updateView(failed.key, { ...failed.view, detailsOpen: true });
+    expect(tabs.current().view.detailsOpen).toBe(true);
+    expect(tabs.summary().failure).toBe("unavailable");
+  }
+  f.overrides.delete("workspaces.load");
+  await tabs.controller.activate(aKey);
+  expect(tabs.current()).toMatchObject({ key: aKey, name: "A" });
+  expect(tabs.current().view.selection).toEqual(a.state.selection);
+  const summary = tabs.summary();
+  const actualB =
+    summary.tabs.find(
+      (tab) => tab.name === "B" && summary.open.includes(tab.key),
+    ) ?? summary.closed.find((tab) => tab.name === "B");
+  if (!actualB) throw new Error("Missing recoverable B");
+  const pending = tabs.controller.activate(actualB.key);
+  const placeholder = checkConsumer ? investigationKey(tabs) : null;
+  await pending;
+  if (checkConsumer) {
+    expect(tabs.current().view.selection).toEqual(b.state.selection);
+    const hydrated = investigationKey(tabs);
+    expect(hydrated, "hydrated consumer key").not.toBe(placeholder);
+  }
+  if (disclose) {
+    const loads = f.calls.filter((call) => call.path === "workspaces.load");
+    expect(loads, "second B load").toHaveLength(3);
+  }
+  expect(tabs.current()).toMatchObject({
+    key: actualB.key,
+    name: "B",
+    sample: graph,
+    view: { selection: b.state.selection },
+  });
+  expect(
+    tabs.summary().tabs.find((tab) => tab.key === actualB.key),
+  ).toMatchObject({
+    status: "ready",
+    dirty: false,
+    stale: true,
+    savedAt: b.state.savedAt,
+  });
+  expect(f.calls.map((call) => call.path)).toEqual([
+    "workspaces.list",
+    "workspaces.load",
+    "workspaces.load",
+    "workspaces.setLayout",
+    "workspaces.load",
+    "workspaces.setLayout",
+  ]);
+  expect(
+    f.calls
+      .filter((call) => call.path === "workspaces.load")
+      .map((call) => call.input),
+  ).toEqual([{ id: "A" }, { id: "B" }, { id: "B" }]);
+  expect([...f.rows]).toEqual(before);
+  expect(metadataWrites).toBe(2);
+  expect(
+    acknowledged.map(({ revision, activeId }) => ({ revision, activeId })),
+  ).toEqual(
+    layoutConflict
+      ? [{ revision: 9, activeId: "A" }]
+      : [
+          { revision: 9, activeId: "A" },
+          { revision: 10, activeId: "B" },
+        ],
+  );
+  return tabs;
+}
+
+// Compare the actual child keys at the two refresh points in WorkspaceTabStrip.
+// Static rendering alone would start with fresh hooks and hide a reused view.
+type ProbeProps = { capture: (key: string | null) => void };
+
+function Probe({ capture }: ProbeProps) {
+  const workspace = SampleWorkspace({ sample: graph });
+  Children.forEach(workspace.props.children, (panel) => {
+    if (
+      isValidElement<{ id?: string; children?: unknown }>(panel) &&
+      panel.props.id === "active-investigation" &&
+      isValidElement(panel.props.children)
+    ) {
+      capture(panel.props.children.key);
+    }
+  });
+  return null;
+}
+
+function investigationKey(tabs: ReturnType<typeof createSampleTabs>) {
+  let key: string | null = null;
+  const capture = (value: string | null) => {
+    key = value;
+  };
+  harness.tabs = tabs;
+  try {
+    renderToStaticMarkup(<Probe capture={capture} />);
+    expect(key).not.toBeNull();
+    return key;
+  } finally {
+    harness.tabs = null;
+  }
+}
+
+it("replaces the failed placeholder on saved selection hydration", async () => {
+  const tabs = await explicitSavedTabRecovery(false, true, true, true);
+  const restored = investigationKey(tabs);
+  const session = tabs.current();
+  expect(session.view.selection).toEqual({ kind: "node", id: "Grace" });
+  tabs.updateView(session.key, { ...session.view, detailsOpen: false });
+  expect(investigationKey(tabs)).toBe(restored);
+  tabs.updateView(session.key, { ...session.view, selection: null });
+  expect(investigationKey(tabs)).toBe(restored);
+  expect(tabs.current().view.selection).toBeNull();
+});
+
+it("retries failed B after automatic scene fit", async () => {
+  const tabs = await explicitSavedTabRecovery(false, true, true);
+  expect(tabs.summary().failure).toBeNull();
+  const key = tabs.current().key;
+  const scene = tabs.scene(key, "sample").sceneState;
+  scene.onChange({
+    scope: scene.scope,
+    camera: { x: 52, y: 71, scale: 2 },
+    positions: [{ id: "Ada", x: 1, y: 2, pinned: true }],
+  });
+  expect(tabs.summary().tabs.find((tab) => tab.key === key)?.dirty).toBe(true);
+});
+
+it("retries failed B after opening query details", async () => {
+  const tabs = await explicitSavedTabRecovery(false, true);
+  expect(tabs.summary().failure).toBeNull();
+  expect(tabs.current().view.detailsOpen).toBe(true);
+  expect(activeInvestigationStatus(tabs.summary())).toContain(
+    "Restored snapshot; no live read or reconnect.",
+  );
+});
+
+it("clears obsolete load failure after an explicit saved tab reload", async () => {
+  const tabs = await explicitSavedTabRecovery();
+  expect(tabs.summary().failure).toBeNull();
+  const guidance = activeInvestigationStatus(tabs.summary());
+  expect(guidance).toContain("Restored snapshot; no live read or reconnect.");
+  expect(guidance).not.toMatch(/failed|conflict|retry|save again/i);
+});
+
+it("surfaces current layout conflict after an explicit saved tab reload", async () => {
+  const tabs = await explicitSavedTabRecovery(true);
+  expect(tabs.summary().failure).toBe("conflict");
+  const guidance = activeInvestigationStatus(tabs.summary());
+  expect(guidance).toContain("Save conflict");
+  expect(guidance).not.toMatch(/failed|retry the action/i);
+});
 
 it("keeps the first revisit of a newly saved tab's newer unsaved investigation", async () => {
   const f = fixture();

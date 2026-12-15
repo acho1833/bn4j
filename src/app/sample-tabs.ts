@@ -199,6 +199,7 @@ export function createSampleTabs(
     if (tab.status === "failed" || tab.status === "conflict")
       failures.set(key, state.failure ?? "unavailable");
     if (!tab.restored || tab.status !== "ready" || hydrated.has(key)) return;
+    failures.delete(key);
     hydrated.add(key);
     const session = current(key);
     session.name = tab.name;
@@ -407,11 +408,19 @@ export function createSampleTabs(
   return {
     controller,
     touch,
+    consumerKey() {
+      // First hydration replaces placeholder hooks with the adopted saved view.
+      return `${active}:${hydrated.has(active) ? "hydrated" : "placeholder"}`;
+    },
     updateView(key: string, view: InvestigationView) {
       const session = current(key);
       if (JSON.stringify(session.view) === JSON.stringify(view)) return;
+      const edited =
+        JSON.stringify({ ...session.view, detailsOpen: view.detailsOpen }) !==
+        JSON.stringify(view);
       session.view = view;
-      touch(key);
+      // Disclosure stays in session memory without editing the investigation.
+      if (edited) touch(key);
     },
     async initialize() {
       if (initialization) return initialization;
@@ -639,7 +648,7 @@ export function createSampleTabs(
       const sceneState: SceneStateBinding = {
         scope: owner.scope,
         initialState: owner.snapshot,
-        onChange(snapshot) {
+        onChange(snapshot, origin) {
           const canonical =
             source === "sample"
               ? session.sample
@@ -658,11 +667,8 @@ export function createSampleTabs(
             return;
           // Scene memoizes placements; camera frames retain references in O(1).
           const previous = owner.snapshot;
-          const same =
+          const samePositions =
             previous &&
-            previous.camera.x === snapshot.camera.x &&
-            previous.camera.y === snapshot.camera.y &&
-            previous.camera.scale === snapshot.camera.scale &&
             (previous.positions === snapshot.positions ||
               (previous.positions.length === snapshot.positions.length &&
                 previous.positions.every((p, index) => {
@@ -674,11 +680,23 @@ export function createSampleTabs(
                     p.pinned === next.pinned
                   );
                 })));
+          const same =
+            samePositions &&
+            previous.camera.x === snapshot.camera.x &&
+            previous.camera.y === snapshot.camera.y &&
+            previous.camera.scale === snapshot.camera.scale;
           if (!same) {
             owner.snapshot = snapshot;
             // The renderer emits its initial geometry on mount. That baseline
             // must not cancel metadata restore or mark a saved view dirty.
-            if (previous && touch(key)) onDirty?.();
+            // Automatic fitting also establishes the camera baseline, but any
+            // simultaneous placement or pin change remains an actual edit.
+            if (
+              previous &&
+              !(origin === "initial-fit" && samePositions) &&
+              touch(key)
+            )
+              onDirty?.();
           }
         },
       };
