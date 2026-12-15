@@ -114,7 +114,7 @@ export function SampleWorkspace({ sample }: { sample: Graph }) {
         aria-label={`Active workspace: ${tabs.current().name}`}
       >
         <ActiveInvestigation
-          key={tabState.active}
+          key={tabs.consumerKey()}
           tabs={tabs}
           client={client}
           theme={theme}
