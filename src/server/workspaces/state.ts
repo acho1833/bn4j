@@ -44,6 +44,15 @@ const Scope = Schema.Union([
 export const StateSchema = Schema.Struct({
   version: Schema.Literal(1),
   sourceMode: Schema.Literals(["synthetic", "user-snapshot", "empty"]),
+  exploreProjection: Schema.optional(
+    Schema.Struct({
+      sourceId: Schema.optional(Id),
+      direction: Schema.optional(
+        Schema.Literals(["incoming", "outgoing", "both"]),
+      ),
+      relationshipType: Schema.optional(text(256)),
+    }),
+  ),
   filters: Schema.Struct({
     nodeLabels: Schema.Array(text(256)),
     relationshipTypes: Schema.Array(text(256)),
@@ -169,6 +178,20 @@ export function validateState(input: unknown): WorkspaceState {
     throw new WorkspaceFailure({ kind: "validation" });
   const nodes = unique(graph?.nodes.map((n) => decode(Id, n.id)) ?? []);
   const edges = unique(graph?.relationships.map((r) => decode(Id, r.id)) ?? []);
+  const projection = state.exploreProjection;
+  if (
+    projection &&
+    (state.sourceMode !== "synthetic" ||
+      !graph ||
+      state.lastSuccessfulRead !== null ||
+      Object.values(state.filters).some((values) => values.length > 0) ||
+      (projection.sourceId !== undefined && !nodes.has(projection.sourceId)) ||
+      (projection.relationshipType !== undefined &&
+        !graph.relationships.some(
+          (r) => r.type === projection.relationshipType,
+        )))
+  )
+    throw new WorkspaceFailure({ kind: "validation" });
   for (const r of graph?.relationships ?? [])
     if (!nodes.has(r.source) || !nodes.has(r.target))
       throw new WorkspaceFailure({ kind: "validation" });
