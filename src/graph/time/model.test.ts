@@ -136,6 +136,42 @@ describe("relationship event precision", () => {
 });
 
 describe("UTC buckets and range evidence", () => {
+  it("retains wholly contained range results across supported granularities", () => {
+    const graph: Graph = {
+      nodes: [{ id: "n", labels: [], properties: {} }],
+      relationships: ["2020", "2020-06-15"].map((date, index) => ({
+        id: index === 0 ? "year" : "day",
+        source: "n",
+        target: "n",
+        type: "T",
+        properties: { date },
+      })),
+    };
+    const range = { start: ms("2020-01-01Z"), end: ms("2021-01-01Z") };
+    for (const granularity of ["year", "month", "week", "day"] as const) {
+      const result = ready(
+        buildTimeModel(graph, { field: "date", range, granularity }),
+      );
+      expect(result.supportedGranularities).toContain(granularity);
+      expect(result.range).toEqual(range);
+      expect(result.rangeResults).toEqual({
+        recordIds: ["day", "year"],
+        endpointIds: ["n"],
+        relationshipRecords: 2,
+        uniqueNodes: 1,
+      });
+      expect(result.matching.recordIds).toEqual(
+        granularity === "year" ? ["day", "year"] : ["day"],
+      );
+      expect(result.lowerPrecision.recordIds).toEqual(
+        granularity === "year" ? [] : ["year"],
+      );
+      expect(
+        result.buckets.flatMap((bucket) => bucket.recordIds).sort(),
+      ).toEqual(granularity === "year" ? ["day", "year"] : ["day"]);
+    }
+  });
+
   it("normalizes known offsets before bucketing and applies exact [start,end)", () => {
     const graph = graphWith([
       "2024-03-01T01:00:00+02:00",
@@ -154,6 +190,7 @@ describe("UTC buckets and range evidence", () => {
       }),
     );
     expect(result.matching.recordIds).toEqual(["0", "1", "3"]);
+    expect(result.rangeResults.recordIds).toEqual(["0", "1", "3"]);
     expect(result.matching.uniqueNodes).toBe(2);
     expect(result.outside.recordIds).toEqual(["2"]);
     expect(
@@ -206,6 +243,7 @@ describe("UTC buckets and range evidence", () => {
     );
     expect(result.lowerPrecision.recordIds).toEqual(["0", "1", "2"]);
     expect(result.matching.recordIds).toEqual(["3"]);
+    expect(result.rangeResults.recordIds).toEqual(["3"]);
     expect(result.invalid.recordIds).toEqual(["4"]);
     expect(result.unknown.recordIds).toEqual(["5"]);
     expect(result.supportedGranularities).toEqual([
@@ -282,6 +320,7 @@ describe("UTC buckets and range evidence", () => {
     expect(result.outside.recordIds).toEqual(["0", "4"]);
     expect(result.lowerPrecision.recordIds).toEqual(["1", "2"]);
     expect(result.matching.recordIds).toEqual(["3"]);
+    expect(result.rangeResults.recordIds).toEqual(["1", "2", "3"]);
     const ids = [
       result.outside,
       result.lowerPrecision,
@@ -303,6 +342,133 @@ describe("UTC buckets and range evidence", () => {
       end: ms("2020-03-01Z"),
       relationshipRecords: 1,
     });
+  });
+
+  it("keeps partial and touching envelopes out of shared range results at every granularity", () => {
+    const graph = graphWith([
+      "2020",
+      "2020-02",
+      "2020-03",
+      "2020-03-01",
+      "2020-04",
+    ]);
+    const range = { start: ms("2020-03-01Z"), end: ms("2020-04-01Z") };
+    for (const granularity of ["day", "week", "month", "year"] as const) {
+      const result = ready(
+        buildTimeModel(graph, { field: "date", range, granularity }),
+      );
+      expect(result.rangeResults.recordIds).toEqual(["2", "3"]);
+      expect(result.lowerPrecision.recordIds).toContain("0");
+      expect(result.outside.recordIds).toEqual(["1", "4"]);
+      const ids = [
+        result.matching,
+        result.lowerPrecision,
+        result.outside,
+        result.unknown,
+        result.invalid,
+      ].flatMap((group) => group.recordIds);
+      expect(ids.sort()).toEqual(result.candidates.recordIds);
+      expect(new Set(ids).size).toBe(ids.length);
+    }
+  });
+
+  it("shares filtered parallel IDs and loop endpoints and restores unknown and invalid on clear", () => {
+    const graph = graphWith([
+      "2020",
+      "2020-06-15",
+      "2020",
+      null,
+      "bad",
+      "2019",
+    ]);
+    const filter = {
+      sourceId: "001",
+      direction: "outgoing",
+      relationshipType: "KNOWS",
+    } as const;
+    const range = { start: ms("2020-01-01Z"), end: ms("2021-01-01Z") };
+    const result = ready(
+      buildTimeModel(graph, {
+        field: "date",
+        granularity: "day",
+        range,
+        filter,
+      }),
+    );
+    expect(result.rangeResults).toEqual({
+      recordIds: ["0", "1", "2"],
+      endpointIds: ["001", "1"],
+      relationshipRecords: 3,
+      uniqueNodes: 2,
+    });
+    expect(result.matching.recordIds).toEqual(["1"]);
+    expect(result.lowerPrecision.recordIds).toEqual(["0", "2"]);
+    expect(result.unknown.recordIds).toEqual(["3"]);
+    expect(result.invalid.recordIds).toEqual(["4"]);
+    expect(result.outside.recordIds).toEqual(["5"]);
+    expect(result.buckets.flatMap((bucket) => bucket.recordIds)).toEqual(["1"]);
+    expect(Object.isFrozen(result.rangeResults)).toBe(true);
+    expect(Object.isFrozen(result.rangeResults.recordIds)).toBe(true);
+    expect(Object.isFrozen(result.rangeResults.endpointIds)).toBe(true);
+    const loop = ready(
+      buildTimeModel(graph, {
+        field: "date",
+        granularity: "day",
+        range,
+        filter: { ...filter, direction: "incoming" },
+      }),
+    );
+    expect(loop.rangeResults).toEqual({
+      recordIds: ["2"],
+      endpointIds: ["001"],
+      relationshipRecords: 1,
+      uniqueNodes: 1,
+    });
+    const cleared = ready(
+      buildTimeModel(graph, {
+        field: "date",
+        granularity: "day",
+        range: null,
+        filter,
+      }),
+    );
+    expect(cleared.rangeResults).toEqual(cleared.candidates);
+    expect(cleared.rangeResults.recordIds).toEqual([
+      "0",
+      "1",
+      "2",
+      "3",
+      "4",
+      "5",
+    ]);
+    expect(cleared.unknown.recordIds).toEqual(["3"]);
+    expect(cleared.invalid.recordIds).toEqual(["4"]);
+    expect(cleared.lowerPrecision.recordIds).toEqual(["0", "2", "5"]);
+    expect(
+      ready(
+        buildTimeModel(graph, {
+          field: "date",
+          granularity: "year",
+          range,
+          filter: { ...filter, relationshipType: "OTHER" },
+        }),
+      ).rangeResults.relationshipRecords,
+    ).toBe(0);
+    expect(
+      ready(
+        buildTimeModel(graph, {
+          field: "date",
+          granularity: "year",
+          range,
+          filter: { ...filter, sourceId: "missing" },
+        }),
+      ).rangeResults.relationshipRecords,
+    ).toBe(0);
+    expect(
+      ready(
+        buildTimeModel(graph, { field: "date", granularity: "day", filter }),
+      ).rangeResults,
+    ).toEqual(cleared.rangeResults);
   });
 
   it.each([

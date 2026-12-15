@@ -181,6 +181,16 @@ export interface TimeModel {
   readonly range: TimeRange | null;
   readonly supportedGranularities: readonly Granularity[];
   readonly buckets: readonly TimeBucket[];
+  /** Canonical relationship IDs/counts for shared graph, table and evidence consumers.
+   * Current non-time filters plus wholly contained envelopes, independent of buckets.
+   * Clearing the range restores every candidate, including unknown/invalid time.
+   * uniqueNodes counts distinct event endpoints, not all visible graph nodes.
+   * Overlaps matching/lowerPrecision diagnostics; never add these groups together.
+   */
+  readonly rangeResults: TimeRecordGroup;
+  /** Bucket-compatible range evidence; with no range restores all candidates.
+   * With a range, matching/outside/unknown/invalid/lowerPrecision partition candidates.
+   */
   readonly matching: TimeRecordGroup;
   readonly outside: TimeRecordGroup;
   readonly unknown: TimeRecordGroup;
@@ -191,11 +201,13 @@ export interface TimeModel {
 
 /** Pure derivative of a validated graph and existing filters. Never edits graph,
  * pins or selection. IDs remain opaque, parallel records and loops count once.
- * Only wholly contained precision envelopes match [start,end); partial overlap
+ * Only wholly contained precision envelopes enter rangeResults for [start,end); partial overlap
  * stays recoverable as lower precision. Clearing range restores all candidates.
  * Histogram is sparse and independent of range; mixed precision stays separate
  * at finer granularities. Supported choices mean at least one candidate supports it.
- * Changing granularity never rounds or moves the caller's range.
+ * Changing granularity never rounds or moves the caller's range or rangeResults.
+ * Buckets cover candidates regardless of range and exclude unsupported precision.
+ * Each bucket counts a record once; rangeResults is not an additional histogram group.
  */
 export function buildTimeModel(
   graph: Graph,
@@ -221,6 +233,7 @@ export function buildTimeModel(
     options.filter,
   ).relationships;
   const matching: GraphRelationship[] = [];
+  const rangeResults: GraphRelationship[] = [];
   const outside: GraphRelationship[] = [];
   const missing: GraphRelationship[] = [];
   const bad: GraphRelationship[] = [];
@@ -229,7 +242,10 @@ export function buildTimeModel(
   const supported = new Set<Granularity>();
   for (const record of candidates) {
     const time = classifyRelationship(record, options.field);
-    if (!range) matching.push(record);
+    if (!range) {
+      matching.push(record);
+      rangeResults.push(record);
+    }
     if (time.kind !== "known") {
       (time.kind === "unknown" ? missing : bad).push(record);
       continue;
@@ -251,6 +267,8 @@ export function buildTimeModel(
       time.envelope.end > range.start &&
       !(time.envelope.start >= range.start && time.envelope.end <= range.end);
     if (range) {
+      if (time.envelope.start >= range.start && time.envelope.end <= range.end)
+        rangeResults.push(record);
       if (time.envelope.end <= range.start || time.envelope.start >= range.end)
         outside.push(record);
       else if (coarse || partial) lower.push(record);
@@ -284,6 +302,7 @@ export function buildTimeModel(
       granularities.filter((g) => supported.has(g)),
     ),
     buckets: Object.freeze(buckets),
+    rangeResults: group(rangeResults),
     matching: group(matching),
     outside: group(outside),
     unknown: group(missing),
