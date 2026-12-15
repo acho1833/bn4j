@@ -199,6 +199,128 @@ describe("isolated connection controls with synthetic inputs", () => {
     ).toBe("");
     expect(hooks.focus).toHaveBeenCalled();
   });
+  it.each([
+    {
+      status: "connected",
+      message: "Connected. Your workspace is ready.",
+      focus: "connect",
+    },
+    {
+      status: "authentication",
+      message:
+        "Sign-in failed. Check your username and enter your password again.",
+      focus: "password",
+    },
+  ])(
+    "keeps a resubmitted form pending after an old success, then handles newer $status",
+    async ({ status, message, focus }) => {
+      let resolveOld: (value: unknown) => void = () => {};
+      let resolveNew: (value: unknown) => void = () => {};
+      const connect = vi
+        .fn<Connect>()
+        .mockReturnValueOnce(
+          new Promise((resolve) => {
+            resolveOld = resolve;
+          }),
+        )
+        .mockReturnValueOnce(
+          new Promise((resolve) => {
+            resolveNew = resolve;
+          }),
+        );
+      const ui = setup(connect);
+      const password = ui.field("password").props.ref as {
+        current: { value: string; focus: () => void };
+      };
+      const connectButton = ui.find(
+        (element) => element.props.type === "submit",
+      ).props.ref as { current: { focus: () => void } };
+      const passwordFocus = vi.fn();
+      const connectFocus = vi.fn();
+      password.current.focus = passwordFocus;
+      connectButton.current.focus = connectFocus;
+      const announced = () =>
+        ui.find((element) => element.props.role === "status").props.children;
+
+      ui.input("endpoint", "neo4j+s://old.example:7777");
+      ui.input("username", "demo");
+      ui.input("password", "synthetic-old-only");
+      ui.click("Show password");
+      ui.submit();
+      expect(password.current.value).toBe("");
+      expect(ui.field("password").props.type).toBe("password");
+      ui.click("Cancel");
+      expect(connect.mock.calls[0][1].aborted).toBe(true);
+      expect(password.current.value).toBe("");
+      expect(passwordFocus).toHaveBeenCalledOnce();
+      expect(announced()).toBe(
+        "Connection cancelled. Enter your password to try again.",
+      );
+
+      ui.input("endpoint", "bolt+ssc://new.example:8888");
+      ui.input("password", "synthetic-new-only");
+      ui.click("Show password");
+      passwordFocus.mockClear();
+      ui.submit();
+      expect(connect).toHaveBeenCalledTimes(2);
+      expect(connect.mock.calls[1][0]).toEqual({
+        endpoint: "bolt+ssc://new.example:8888",
+        username: "demo",
+        password: "synthetic-new-only",
+      });
+      expect(connect.mock.calls[1][1].aborted).toBe(false);
+      expect(password.current.value).toBe("");
+      expect(ui.field("password").props.type).toBe("password");
+      expect(ui.field("password").props.disabled).toBe(true);
+
+      const readOldStatus = vi.fn(() => "connected");
+      resolveOld({
+        get status() {
+          return readOldStatus();
+        },
+      });
+      await vi.waitFor(() => expect(readOldStatus).toHaveBeenCalledOnce());
+      ui.render();
+      expect(announced()).toBe("Connecting… You can cancel this request.");
+      expect(ui.field("endpoint").props.disabled).toBe(true);
+      expect(ui.field("password").props.disabled).toBe(true);
+      expect(
+        ui.find((element) => element.props.type === "submit").props.disabled,
+      ).toBe(true);
+      expect(
+        ui.find((element) => element.props.children === "Cancel"),
+      ).toBeDefined();
+      expect(passwordFocus).not.toHaveBeenCalled();
+      expect(connectFocus).not.toHaveBeenCalled();
+
+      resolveNew({ status, detail: "synthetic-response-only" });
+      await vi.waitFor(() => {
+        ui.render();
+        expect(announced()).toBe(message);
+      });
+      expect(ui.field("endpoint").props.value).toBe(
+        "bolt+ssc://new.example:8888",
+      );
+      expect(ui.field("username").props.value).toBe("demo");
+      expect(password.current.value).toBe("");
+      expect(ui.field("password").props.type).toBe("password");
+      expect(ui.field("password").props.disabled).toBe(false);
+      expect(
+        ui.find((element) => element.props.type === "submit").props.disabled,
+      ).toBe(false);
+      expect(
+        focus === "connect" ? connectFocus : passwordFocus,
+      ).toHaveBeenCalled();
+      expect(
+        focus === "connect" ? passwordFocus : connectFocus,
+      ).not.toHaveBeenCalled();
+      expect(ui.markup()).not.toContain("synthetic-old-only");
+      expect(ui.markup()).not.toContain("synthetic-new-only");
+      expect(ui.markup()).not.toContain("synthetic-response-only");
+      expect(ui.markup()).not.toContain(">Cancel<");
+      expect(connect).toHaveBeenCalledTimes(2);
+    },
+  );
   it("selects host-supplied recent endpoints and changes scheme without duplication", () => {
     const ui = setup();
     const recent = ui.find(
