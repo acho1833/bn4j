@@ -115,8 +115,8 @@
 }
 .time-brush-track {
   position: relative;
-  height: 100px;
-  margin: 12px 16px;
+  height: 132px;
+  margin: 12px 24px;
   border: 1px solid currentColor;
   isolation: isolate;
 }
@@ -136,33 +136,40 @@
 }
 .time-brush-track button {
   position: absolute;
-  top: 0;
-  height: 100%;
   touch-action: pan-y;
   border-radius: 0;
 }
 .time-brush-background {
   inset: 0;
+  height: 100%;
   width: 100%;
   background: transparent;
   cursor: crosshair;
 }
 .time-brush-selection {
+  top: 44px;
+  height: 44px;
+  transform: translateX(-50%);
   background: color-mix(in srgb, currentColor 15%, transparent);
   border: 2px solid currentColor;
   cursor: grab;
-  min-width: 1px;
+  min-width: 44px;
 }
 .time-brush-handle {
-  width: 20px;
+  top: 0;
+  width: 44px;
+  height: 44px;
   transform: translateX(-50%);
   background: color-mix(in srgb, var(--background, white) 85%, transparent);
   border: 2px solid currentColor;
   cursor: ew-resize;
   z-index: 1;
 }
-.time-brush-track button:focus-visible {
+.time-brush-end {
+  top: 88px;
+}
+.time-brush .time-brush-track button:focus-visible {
   outline: 3px solid currentColor;
-  outline-offset: 3px;
-  z-index: 2;
+  outline-offset: -4px;
+  box-shadow: none;
 }

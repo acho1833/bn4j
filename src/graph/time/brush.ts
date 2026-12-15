@@ -70,19 +70,28 @@ export function brushRange(
     );
     return { start: original.start + delta, end: original.end + delta };
   }
+  // Pointer grips need not coincide with a boundary. Snap displacement from
+  // the original edge, retaining its manual offset within a calendar bucket.
+  // Non-pointer callers may supply an anchor outside the extent; treat that
+  // sentinel as a grip at the original edge.
+  const grip =
+    anchor >= extent.start && anchor <= extent.end ? anchor : original[part];
+  const boundary = (value: number) =>
+    part === "start" || floorBoundary(value, size) === value
+      ? floorBoundary(value, size)
+      : nextBoundary(value, size);
+  const displaced =
+    original[part] +
+    boundary(original[part] + point - grip) -
+    boundary(original[part]);
   if (part === "start")
     return {
-      start: Math.min(floor(point), original.end - day),
+      start: clamp(displaced, extent.start, original.end - day),
       end: original.end,
     };
   return {
     start: original.start,
-    end: Math.max(
-      floorBoundary(point, size) === point
-        ? clamp(point, extent.start, extent.end)
-        : ceil(point),
-      original.start + day,
-    ),
+    end: clamp(displaced, original.start + day, extent.end),
   };
 }
 

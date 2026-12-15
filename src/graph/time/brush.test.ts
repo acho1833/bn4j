@@ -16,6 +16,76 @@ const range = (start: string, end: string) => ({
 const extent = range("2020-01-01", "2021-01-01");
 
 describe("calendar brush", () => {
+  it("resizes from the original boundary for grips on either side in both directions", () => {
+    const pixel = (extent.end - extent.start) / 400;
+    for (const original of [
+      range("2020-02-01", "2020-03-01"),
+      range("2020-02-13", "2020-06-19"),
+    ])
+      for (const size of ["day", "month"] as const)
+        for (const part of ["start", "end"] as const)
+          for (const offset of [-8, 8])
+            for (const direction of [-1, 1]) {
+              const anchor = original[part] + offset * pixel;
+              const result = brushRange(
+                part,
+                original,
+                anchor,
+                anchor + direction * pixel,
+                extent,
+                size,
+              );
+              const centered = brushRange(
+                part,
+                original,
+                original[part],
+                original[part] + direction * pixel,
+                extent,
+                size,
+              );
+              expect(result).toEqual(centered);
+              expect(
+                direction * (result[part] - original[part]),
+              ).toBeGreaterThanOrEqual(0);
+              expect(result[part === "start" ? "end" : "start"]).toBe(
+                original[part === "start" ? "end" : "start"],
+              );
+            }
+  });
+  it("preserves manual month offsets and clamps displaced edges", () => {
+    const original = range("2020-02-13", "2020-03-19");
+    for (const part of ["start", "end"] as const) {
+      const anchor = at("2020-06-10");
+      expect(
+        brushRange(part, original, anchor, anchor, extent, "month"),
+      ).toEqual(original);
+      const result = brushRange(
+        part,
+        original,
+        anchor,
+        anchor + 31 * 86_400_000,
+        extent,
+        "month",
+      );
+      expect(result[part === "start" ? "end" : "start"]).toBe(
+        original[part === "start" ? "end" : "start"],
+      );
+    }
+    expect(
+      brushRange(
+        "start",
+        original,
+        at("2020-02-20"),
+        extent.start,
+        extent,
+        "day",
+      ).start,
+    ).toBe(extent.start);
+    expect(
+      brushRange("end", original, at("2020-03-10"), extent.end, extent, "day")
+        .end,
+    ).toBe(extent.end);
+  });
   it("retains arbitrary bounds when an edge is grabbed without moving", () => {
     const original = range("2020-02-13", "2020-03-19");
     for (const part of ["start", "end"] as const) {

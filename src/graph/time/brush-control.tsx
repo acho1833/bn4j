@@ -243,9 +243,10 @@ export function TimeBrush({
     <div className="time-brush">
       <p id={`${id}-instructions`}>
         Drag background to create; drag range to move (Shift-drag replaces it);
-        drag either edge to resize. Arrow keys move each focused control by one{" "}
-        {state.granularity} bucket; Home/End reach extent limits. Escape cancels
-        a drag. Dates remain editable below.
+        drag the top start grip or bottom end grip to resize. The middle row
+        moves the range, including very short ranges. Arrow keys move each
+        focused control by one {state.granularity} bucket; Home/End reach extent
+        limits. Escape cancels a drag. Dates remain editable below.
       </p>
       <p>
         {extent
@@ -284,7 +285,7 @@ export function TimeBrush({
               type="button"
               className="time-brush-selection"
               style={{
-                left: `${percentage(current.start)}%`,
+                left: `${(percentage(current.start) + percentage(current.end)) / 2}%`,
                 width: `${percentage(current.end) - percentage(current.start)}%`,
               }}
               aria-label={`Move UTC time range ${utcDate(current.start)} to ${utcDate(current.end)} exclusive`}
