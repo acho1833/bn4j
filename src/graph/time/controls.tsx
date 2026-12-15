@@ -3,6 +3,7 @@
 import { useId, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import type { Graph } from "../model";
+import { TimeBrush } from "./brush-control";
 import type { TimeControlsAction, TimeControlsState } from "./controls-state";
 import type { Granularity, TimeModel } from "./model";
 
@@ -130,6 +131,7 @@ export function TimeControls({
               ))}
             </select>
           </label>
+          <TimeBrush state={state} time={time} onChange={onChange} />
           <form
             onSubmit={(event) => {
               event.preventDefault();

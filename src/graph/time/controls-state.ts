@@ -24,6 +24,7 @@ export type TimeControlsAction =
   | { type: "granularity"; granularity: Granularity }
   | { type: "edit"; bound: "start" | "end"; value: string }
   | { type: "apply" }
+  | { type: "range"; range: TimeRange }
   | { type: "clear" };
 
 /** Draft text never becomes membership until both strict UTC dates validate. */
@@ -39,6 +40,27 @@ export function updateTimeControls(
     return { ...state, granularity: action.granularity };
   if (action.type === "edit")
     return { ...state, [action.bound]: action.value, error: null };
+  if (action.type === "range") {
+    const { start, end } = action.range;
+    if (
+      !Number.isFinite(new Date(start).getTime()) ||
+      !Number.isFinite(new Date(end).getTime()) ||
+      start >= end
+    )
+      return state;
+    const date = (value: number) => new Date(value).toISOString().slice(0, 10);
+    const startText = date(start);
+    const endText = date(end);
+    const checked = updateTimeControls(
+      { ...state, start: startText, end: endText },
+      { type: "apply" },
+    );
+    return checked.error ||
+      checked.range?.start !== start ||
+      checked.range.end !== end
+      ? state
+      : checked;
+  }
   const start = classifyTime(state.start);
   const end = classifyTime(state.end);
   if (
