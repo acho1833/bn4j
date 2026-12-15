@@ -1,6 +1,11 @@
 import { expect, it, vi } from "vitest";
 import type { Graph } from "../graph/model";
 import type { ReadClient, ReadPage } from "../graph/query";
+import { reconcilePositions } from "../graph/view/scene";
+import {
+  restoreScene,
+  type SceneStateBinding,
+} from "../graph/view/scene-state";
 import { createSampleTabs } from "./sample-tabs";
 
 const sample: Graph = {
@@ -158,4 +163,147 @@ it("keeps the selected source on an accepted live neighborhood page", async () =
     limit: 25,
   });
   expect(a.view.selection).toEqual({ kind: "node", id: "live-a" });
+});
+
+function placement(binding: SceneStateBinding, x: number) {
+  return {
+    scope: binding.scope,
+    camera: { x, y: 55, scale: 2 },
+    positions: [
+      { id: "ada", x, y: 6, pinned: false },
+      { id: "grace", x: 100, y: 200, pinned: true },
+    ],
+  };
+}
+
+it("restores camera, pins and manual placements for same-ID A/B/A and close/reopen without reads", async () => {
+  const { tabs, initial, neighborhood } = fixture();
+  const a = tabs.current();
+  const sceneA = tabs.scene(a.key, "sample");
+  expect(sceneA.graph).toBe(sample);
+  expect(sceneA.sceneState.initialState).toBeUndefined();
+  const savedA = placement(sceneA.sceneState, 44);
+  sceneA.sceneState.onChange(savedA);
+  const b = tabs.controller.create();
+  const sceneB = tabs.scene(b, "sample");
+  expect(sceneB.sceneState.scope).not.toEqual(sceneA.sceneState.scope);
+  expect(sceneB.sceneState.initialState).toBeUndefined();
+  const savedB = placement(sceneB.sceneState, 88);
+  sceneB.sceneState.onChange(savedB);
+  await tabs.controller.activate(a.key);
+  const restoredA = tabs.scene(a.key, "sample");
+  expect(restoredA.sceneState.scope).toEqual(sceneA.sceneState.scope);
+  expect(restoredA.sceneState.initialState).toBe(savedA);
+  expect(
+    restoreScene(sample, restoredA.sceneState.scope, savedA),
+  ).toMatchObject({
+    camera: savedA.camera,
+    positions: savedA.positions,
+  });
+  sceneA.sceneState.onChange(placement(sceneA.sceneState, -1));
+  expect(tabs.scene(a.key, "sample").sceneState.initialState).toBe(savedA);
+  tabs.controller.close(a.key);
+  sceneB.sceneState.onChange(placement(sceneB.sceneState, -2));
+  expect(tabs.scene(b, "sample").sceneState.initialState).toBe(savedB);
+  await tabs.controller.activate(a.key);
+  expect(tabs.scene(a.key, "sample").sceneState.initialState).toBe(savedA);
+  expect(initial).not.toHaveBeenCalled();
+  expect(neighborhood).not.toHaveBeenCalled();
+});
+
+it("isolates sample and live scene generations even with identical node IDs", async () => {
+  const { tabs, initial } = fixture();
+  const a = tabs.current();
+  const sampleScene = tabs.scene(a.key, "sample");
+  const saved = placement(sampleScene.sceneState, 10);
+  sampleScene.sceneState.onChange(saved);
+  initial.mockResolvedValue({ ...page("ada"), graph: sample });
+  await tabs.run(a.key, { operation: "initial", limit: 25 });
+  const liveScene = tabs.scene(a.key, "live");
+  expect(liveScene.sceneState.scope.sourceId).not.toBe(
+    sampleScene.sceneState.scope.sourceId,
+  );
+  expect(liveScene.sceneState.initialState).toBeUndefined();
+  const liveSaved = placement(liveScene.sceneState, 20);
+  liveScene.sceneState.onChange(liveSaved);
+  // The existing Show sample action changes the displayed mode explicitly.
+  a.view.mode = "sample";
+  const returned = tabs.scene(a.key, "sample");
+  sampleScene.sceneState.onChange(placement(sampleScene.sceneState, -1));
+  liveScene.sceneState.onChange(placement(liveScene.sceneState, -2));
+  expect(returned.sceneState.initialState).toBe(saved);
+  expect(tabs.scene(a.key, "sample").sceneState.initialState).toBe(saved);
+  a.view.mode = "live";
+  expect(tabs.scene(a.key, "live").sceneState.initialState).toBe(liveSaved);
+  expect(initial).toHaveBeenCalledTimes(1);
+});
+
+it("keeps canonical hidden and shared placements on expansion but resets on an unrelated initial replacement", async () => {
+  const { tabs, initial, neighborhood } = fixture();
+  const a = tabs.current();
+  initial.mockResolvedValue({ ...page("ada"), graph: sample });
+  await tabs.run(a.key, { operation: "initial", limit: 25 });
+  const before = tabs.scene(a.key, "live");
+  const saved = placement(before.sceneState, 44);
+  before.sceneState.onChange(saved);
+  neighborhood.mockResolvedValue(page("new"));
+  await tabs.run(a.key, {
+    operation: "neighborhood",
+    scope: { nodeId: "ada", direction: "both", relationshipType: null },
+    limit: 25,
+  });
+  const expanded = tabs.scene(a.key, "live");
+  expect(expanded.graph.nodes.map(({ id }) => id)).toEqual([
+    "ada",
+    "grace",
+    "new",
+  ]);
+  expect(expanded.sceneState.scope).toEqual(before.sceneState.scope);
+  expect(expanded.sceneState.initialState).toBe(saved);
+  before.sceneState.onChange(placement(before.sceneState, -1));
+  expect(tabs.scene(a.key, "live").sceneState.initialState).toBe(saved);
+  const restored = restoreScene(
+    expanded.graph,
+    expanded.sceneState.scope,
+    saved,
+  );
+  const projected = reconcilePositions(
+    { ...expanded.graph, nodes: expanded.graph.nodes.slice(0, 1) },
+    restored.positions,
+  );
+  expect(projected.find(({ id }) => id === "grace")).toMatchObject(
+    saved.positions[1],
+  );
+  expect(restored.positions.find(({ id }) => id === "ada")).toMatchObject(
+    saved.positions[0],
+  );
+  await tabs.run(a.key, { operation: "initial", limit: 25 });
+  const replaced = tabs.scene(a.key, "live");
+  expect(replaced.sceneState.scope.graphId).not.toBe(
+    expanded.sceneState.scope.graphId,
+  );
+  expect(replaced.sceneState.initialState).toBeUndefined();
+  expanded.sceneState.onChange(saved);
+  expect(tabs.scene(a.key, "live").sceneState.initialState).toBeUndefined();
+});
+
+it("rejects mismatched payloads and unrelated graph replacement outside the accepted expansion path", () => {
+  const { tabs } = fixture();
+  const a = tabs.current();
+  const before = tabs.scene(a.key, "sample");
+  const saved = placement(before.sceneState, 44);
+  before.sceneState.onChange({
+    ...saved,
+    scope: { ...saved.scope, graphId: "foreign" },
+  });
+  expect(tabs.scene(a.key, "sample").sceneState.initialState).toBeUndefined();
+  before.sceneState.onChange(saved);
+  a.sample = { ...sample, nodes: [...sample.nodes] };
+  // An old callback must fail even before the replacement is rendered.
+  before.sceneState.onChange(placement(before.sceneState, -1));
+  const after = tabs.scene(a.key, "sample");
+  expect(after.sceneState.scope.graphId).not.toBe(
+    before.sceneState.scope.graphId,
+  );
+  expect(after.sceneState.initialState).toBeUndefined();
 });

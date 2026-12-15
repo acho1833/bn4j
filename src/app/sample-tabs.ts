@@ -5,6 +5,12 @@ import {
   createWorkspaceQuery,
   type WorkspaceRequest,
 } from "../graph/query/workspace";
+import {
+  type SceneScope,
+  type SceneSnapshot,
+  type SceneStateBinding,
+  sceneScopeKey,
+} from "../graph/view/scene-state";
 import { TabFailure } from "../graph/workspaces/model";
 import type { TabStripState } from "../graph/workspaces/tab-strip-state";
 
@@ -17,13 +23,20 @@ export interface InvestigationView {
   detailsOpen: boolean;
 }
 
+interface InvestigationSceneMemory {
+  graph: Graph;
+  scope: SceneScope;
+  snapshot?: SceneSnapshot;
+}
+
 /** Session memory only. Switching never reads or writes storage or a live source.
  * One mounted consumer owns the active graph. Closed investigations remain here.
- * Scene/inspector private view state needs a separate controlled-state API.
+ * Scene state uses the controlled binding; inspector private state stays local.
  */
 export function createSampleTabs(sample: Graph, client: ReadClient) {
   let serial = 0;
   let generation = 0;
+  let sceneSerial = 0;
   let active = "";
   let open: string[] = [];
   const sessions = new Map<
@@ -34,6 +47,11 @@ export function createSampleTabs(sample: Graph, client: ReadClient) {
       sample: Graph;
       live: ReturnType<typeof createWorkspaceQuery>;
       view: InvestigationView;
+      scenes: Partial<
+        Record<InvestigationView["mode"], InvestigationSceneMemory>
+      >;
+      sceneSource: InvestigationView["mode"] | null;
+      sceneGeneration: number;
     }
   >();
   function current(key = active) {
@@ -53,6 +71,9 @@ export function createSampleTabs(sample: Graph, client: ReadClient) {
       name: "Explore",
       sample,
       live: createWorkspaceQuery(client),
+      scenes: {},
+      sceneSource: null,
+      sceneGeneration: 0,
       view: {
         mode: "sample",
         selection: null,
@@ -109,6 +130,59 @@ export function createSampleTabs(sample: Graph, client: ReadClient) {
   return {
     controller,
     current,
+    /** Full canonical graph only: evidence projections must not own placement. */
+    scene(key: string, source: InvestigationView["mode"]) {
+      const session = current(key);
+      if (key !== active || source !== session.view.mode)
+        throw new TabFailure({ kind: "validation" });
+      const graph =
+        source === "sample" ? session.sample : session.live.getState().graph;
+      let memory = session.scenes[source];
+      if (!memory || memory.graph !== graph) {
+        memory = {
+          graph,
+          scope: {
+            investigationId: key,
+            sourceId: source,
+            graphId: `graph:${++sceneSerial}`,
+          },
+        };
+        session.scenes[source] = memory;
+        session.sceneGeneration++;
+      }
+      if (session.sceneSource !== source) {
+        session.sceneSource = source;
+        session.sceneGeneration++;
+      }
+      const owner = memory;
+      const activation = generation;
+      const sceneGeneration = session.sceneGeneration;
+      const sceneState: SceneStateBinding = {
+        scope: owner.scope,
+        initialState: owner.snapshot,
+        onChange(snapshot) {
+          const canonical =
+            source === "sample"
+              ? session.sample
+              : session.live.getState().graph;
+          if (
+            active !== key ||
+            generation !== activation ||
+            session.view.mode !== source ||
+            session.sceneGeneration !== sceneGeneration ||
+            session.scenes[source] !== owner ||
+            owner.graph !== graph ||
+            canonical !== graph ||
+            !snapshot?.scope ||
+            sceneScopeKey(snapshot.scope) !== sceneScopeKey(owner.scope)
+          )
+            return;
+          // Scene memoizes placements; camera frames retain references in O(1).
+          owner.snapshot = snapshot;
+        },
+      };
+      return { graph, sceneState };
+    },
     summary(): TabStripState {
       return {
         active,
@@ -133,10 +207,21 @@ export function createSampleTabs(sample: Graph, client: ReadClient) {
       const session = current(key);
       const token = generation;
       const prior = session.live.getState().result;
+      const priorGraph = session.live.getState().graph;
       await session.live.run(request);
       if (active !== key || token !== generation) return false;
       const next = session.live.getState();
       if (next.status === "success" && next.result !== prior) {
+        const memory = session.scenes.live;
+        if (
+          request.operation === "neighborhood" &&
+          memory?.graph === priorGraph
+        ) {
+          // Accepted expansion shares identities; unrelated replacements do not.
+          memory.graph = next.graph;
+        } else {
+          delete session.scenes.live;
+        }
         if (session.view.mode === "sample") session.view.selection = null;
         session.view.mode = "live";
       }

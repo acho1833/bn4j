@@ -42,6 +42,7 @@ vi.mock("@/components/ui/button", () => ({
 
 vi.mock("../graph/view/workspace-scene", () => ({
   WorkspaceScene: () => <div>Scene integration point</div>,
+  InvestigationScene: () => <div>Scene integration point</div>,
 }));
 
 const graph: Graph = {

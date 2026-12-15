@@ -11,7 +11,7 @@ import type { Graph } from "../graph/model";
 import type { NeighborhoodScope } from "../graph/query";
 import { ReadDiagnostics } from "../graph/query/read-diagnostics";
 import { scopeIdentity, type WorkspaceRequest } from "../graph/query/workspace";
-import { WorkspaceScene } from "../graph/view/workspace-scene";
+import { InvestigationScene } from "../graph/view/workspace-scene";
 import { WorkspaceTabStrip } from "../graph/workspaces/tab-strip";
 import type { AppRouter } from "../server/router";
 import { createSampleTabs } from "./sample-tabs";
@@ -42,8 +42,9 @@ export function SampleWorkspace({ sample }: { sample: Graph }) {
       />
       <p className="workspace-session-notice">
         Session drafts only · closing a tab keeps its investigation until
-        reload. Camera, pins, placements and inspector filters reset when
-        switching. Saving and offline restore are not available yet.
+        reload. Camera, pins and placements stay with each investigation;
+        inspector filters reset when switching. Saving and offline restore are
+        not available yet.
       </p>
       <section
         id="active-investigation"
@@ -117,6 +118,7 @@ function ActiveInvestigation({
     detailsTrigger.current?.focus();
   }
   const graph = mode === "sample" ? sample : state.graph;
+  const { sceneState } = tabs.scene(session.key, mode);
   const scope: NeighborhoodScope | null =
     selection?.kind === "node"
       ? {
@@ -268,6 +270,7 @@ function ActiveInvestigation({
             onClick={() => {
               live.cancel();
               setState(live.getState());
+              session.view.mode = "sample";
               setMode("sample");
               setSelection(null);
             }}
@@ -534,9 +537,9 @@ function ActiveInvestigation({
             : "Live data · retained successful reads"
         }
       >
-        <WorkspaceScene
-          key={mode}
+        <InvestigationScene
           graph={graph}
+          sceneState={sceneState}
           selection={selection}
           onSelectionChange={chooseSelection}
           theme={theme}
