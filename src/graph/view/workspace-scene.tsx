@@ -35,16 +35,15 @@ import {
   overlaps,
   reconcilePositions,
 } from "./scene";
+import {
+  restoreScene,
+  type SceneStateBinding,
+  sceneScopeKey,
+  snapshotPositions,
+} from "./scene-state";
 
 const limits = { minScale: 0.2, maxScale: 4 };
-export function WorkspaceScene({
-  graph: loadedGraph,
-  selection,
-  onSelectionChange,
-  theme,
-  idPrefix = "",
-  resultScope,
-}: {
+type WorkspaceSceneProps = {
   graph: Graph;
   selection: EntitySelection | null;
   onSelectionChange: (value: EntitySelection | null) => void;
@@ -52,16 +51,59 @@ export function WorkspaceScene({
   /** Loaded projection metadata; no inference about database totals. */
   resultScope?: ResultScope;
   idPrefix?: string;
+};
+
+/** Opt in to independent scene sessions; the legacy WorkspaceScene stays local. */
+export function InvestigationScene(
+  props: WorkspaceSceneProps & { sceneState: SceneStateBinding },
+) {
+  return <ScopedScene key={sceneScopeKey(props.sceneState.scope)} {...props} />;
+}
+
+function ScopedScene(
+  props: WorkspaceSceneProps & { sceneState: SceneStateBinding },
+) {
+  const [initialScene] = useState(() =>
+    restoreScene(
+      props.graph,
+      props.sceneState.scope,
+      props.sceneState.initialState,
+    ),
+  );
+  return <SceneContents {...props} initialScene={initialScene} />;
+}
+
+export const WorkspaceScene: (
+  props: WorkspaceSceneProps,
+) => ReturnType<typeof SceneContents> = SceneContents;
+
+function SceneContents({
+  graph: loadedGraph,
+  selection,
+  onSelectionChange,
+  theme,
+  idPrefix = "",
+  resultScope,
+  sceneState,
+  initialScene,
+}: WorkspaceSceneProps & {
+  sceneState?: SceneStateBinding;
+  initialScene?: ReturnType<typeof restoreScene>;
 }) {
   const evidenceGraph = useEvidenceGraph();
   const graph = evidenceGraph ?? loadedGraph;
-  const [positions, setNodes] = useState(() => initialPositions(loadedGraph));
+  const [positions, setNodes] = useState(
+    () => initialScene?.positions ?? initialPositions(loadedGraph),
+  );
   const comparison = useWorkspaceComparison();
   const nodes = useMemo(() => {
     const visibleIds = new Set(graph.nodes.map((node) => node.id));
     return positions.filter((node) => visibleIds.has(node.id));
   }, [graph, positions]);
-  const [camera, setCamera] = useState<Viewport>({ x: 270, y: 260, scale: 1 });
+  const serializedNodes = useMemo(() => JSON.stringify(nodes), [nodes]);
+  const [camera, setCamera] = useState<Viewport>(
+    initialScene?.camera ?? { x: 270, y: 260, scale: 1 },
+  );
   const exploration = useExplorationScene();
   const highlight = exploration?.highlight ?? null;
   const restore = exploration?.restore ?? 0;
@@ -106,7 +148,7 @@ export function WorkspaceScene({
   const [attempt, setAttempt] = useState(0);
   const [positionControls, setPositionControls] = useState(false);
   const canvas = useRef<HTMLCanvasElement>(null);
-  const initiallyFitted = useRef(false);
+  const initiallyFitted = useRef(initialScene?.camera != null);
   const host = useRef<HTMLDivElement>(null);
   const gesture = useRef<{
     start: Point;
@@ -152,6 +194,22 @@ export function WorkspaceScene({
   );
   const bundleHeading = useRef<HTMLHeadingElement>(null);
   const bundleOpener = useRef<HTMLButtonElement | null>(null);
+  const persistent = sceneState !== undefined;
+  const savedPositions = useMemo(
+    () => (persistent ? snapshotPositions(positions) : null),
+    [positions, persistent],
+  );
+  const sessionScope = useRef(sceneState?.scope);
+  const onSceneChange = useRef(sceneState?.onChange);
+  onSceneChange.current = sceneState?.onChange;
+  useEffect(() => {
+    if (sessionScope.current && savedPositions)
+      onSceneChange.current?.({
+        scope: sessionScope.current,
+        camera,
+        positions: savedPositions,
+      });
+  }, [camera, savedPositions]);
   useEffect(() => {
     if (bundle) bundleHeading.current?.focus();
   }, [bundle]);
@@ -475,7 +533,7 @@ export function WorkspaceScene({
           aria-label="Interactive graph"
           aria-describedby={`${idPrefix}scene-help`}
           data-camera={JSON.stringify(camera)}
-          data-positions={JSON.stringify(nodes)}
+          data-positions={serializedNodes}
           onKeyDown={(event) => {
             const delta: Record<string, Point> = {
               ArrowLeft: { x: -20, y: 0 },
