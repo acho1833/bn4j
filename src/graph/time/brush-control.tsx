@@ -17,6 +17,7 @@ interface Gesture {
   part: BrushPart;
   anchor: number;
   clientX: number;
+  width: number;
   original: TimeRange;
   owner: TimeControlsState;
   model: TimeModel;
@@ -71,14 +72,23 @@ export function TimeBrush({
     live.current.state === g.owner && live.current.time === g.model;
   const point = (event: PointerEvent<HTMLButtonElement>, g?: Gesture) => {
     const rect = track.current?.getBoundingClientRect();
-    if (!extent || !rect || rect.width <= 0) return null;
+    if (!extent || !rect || !Number.isFinite(rect.width) || rect.width <= 0)
+      return null;
     // Resize displacement must remain unsaturated, including grabs outside the
     // track. Clamp the resulting edge in brushRange, after applying displacement.
-    if (g && (g.part === "start" || g.part === "end"))
-      return (
+    if (g && (g.part === "start" || g.part === "end")) {
+      const displaced =
         g.anchor +
-        ((event.clientX - g.clientX) / rect.width) * (extent.end - extent.start)
+        ((event.clientX - g.clientX) / g.width) * (extent.end - extent.start);
+      // Saturate only calendar input, never the raw grip origin. A leap year
+      // beyond either limit lets even year snapping exhaust manual offsets
+      // before brushRange clamps to the literal extent. All dates stay valid.
+      const headroom = 366 * 86_400_000;
+      return Math.max(
+        extent.start - headroom,
+        Math.min(extent.end + headroom, displaced),
       );
+    }
     return brushPoint(event.clientX, rect.left, rect.width, extent);
   };
   useLayoutEffect(
@@ -110,6 +120,8 @@ export function TimeBrush({
       return;
     const at = point(event);
     if (at === null) return;
+    const width = track.current?.getBoundingClientRect().width;
+    if (!width || !Number.isFinite(width) || width <= 0) return;
     event.preventDefault();
     event.currentTarget.focus({ preventScroll: true });
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -121,6 +133,7 @@ export function TimeBrush({
       part: operation,
       anchor,
       clientX: event.clientX,
+      width,
       original: current,
       owner: state,
       model: time,

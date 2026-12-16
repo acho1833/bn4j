@@ -43,7 +43,7 @@ const at = (text: string) => Date.parse(`${text}T00:00:00Z`);
 function setup(
   dates = ["2020-02-28", "2020-03-02"],
   width = 400,
-  granularity: "day" | "month" = "day",
+  granularity: "day" | "week" | "month" | "year" = "day",
 ) {
   let state = {
     ...emptyTimeControls,
@@ -60,8 +60,9 @@ function setup(
       properties: { since },
     })),
   };
-  const model = buildTimeModel(graph, { field: "since", granularity });
-  if (model.kind !== "ready") throw Error("expected ready model");
+  const initialModel = buildTimeModel(graph, { field: "since", granularity });
+  if (initialModel.kind !== "ready") throw Error("expected ready model");
+  let model = initialModel;
   const changes = vi.fn((action: Parameters<typeof updateTimeControls>[1]) => {
     state = updateTimeControls(state, action) as typeof state;
   });
@@ -108,6 +109,12 @@ function setup(
     event,
     changes,
     target,
+    resize(next: number) {
+      width = next;
+    },
+    replaceModel() {
+      model = { ...model };
+    },
     get state() {
       return state;
     },
@@ -130,6 +137,159 @@ afterEach(() => {
   hooks.cells = [];
   hooks.index = 0;
   hooks.cleanup = undefined;
+});
+
+for (const part of ["start", "end"] as const)
+  for (const preview of [false, true])
+    for (const wide of [false, true])
+      it(`bounds finite extreme ${part} travel with ${preview ? "preview" : "direct release"} on ${wide ? "millennial" : "day"} extent`, () => {
+        const h = setup(
+          wide ? ["0001-01-01", "9998-12-31"] : ["2020-01-01", "2020-12-31"],
+          wide ? 64 : 400,
+        );
+        h.apply("2020-02-01", "2020-03-01");
+        const expected = {
+          start: at(
+            part === "start"
+              ? wide
+                ? "0001-01-01"
+                : "2020-01-01"
+              : "2020-02-01",
+          ),
+          end: at(
+            part === "end"
+              ? wide
+                ? "9999-01-01"
+                : "2021-01-01"
+              : "2020-03-01",
+          ),
+        };
+        let root = h.render();
+        const x = wide ? 13 : ((part === "start" ? 31 : 60) * 400) / 366 + 8;
+        const destination = (part === "start" ? -1 : 1) * (wide ? 3000 : 1e12);
+        h.call(root, `time-brush-${part}`, "onPointerDown", h.event(x));
+        if (preview) {
+          h.call(
+            root,
+            `time-brush-${part}`,
+            "onPointerMove",
+            h.event(destination),
+          );
+          expect(h.changes).not.toHaveBeenCalled();
+          root = h.render();
+          for (const edge of ["start", "end"] as const) {
+            const control = root.find((item) =>
+              String(item.props.className).includes(`time-brush-${edge}`),
+            );
+            expect(control?.props["aria-valuenow"]).toBe(expected[edge]);
+            expect(control?.props["aria-valuetext"]).toBe(
+              new Date(expected[edge]).toISOString().slice(0, 10),
+            );
+          }
+        }
+        h.call(root, `time-brush-${part}`, "onPointerUp", h.event(destination));
+        expect(h.range).toEqual(expected);
+        expect(h.changes).toHaveBeenCalledTimes(1);
+        expect(h.target.releasePointerCapture).toHaveBeenCalledTimes(1);
+      });
+
+for (const part of ["start", "end"] as const)
+  it(`keeps captured resize width for ${part} preview and release under reflow`, () => {
+    const h = setup(["2020-01-01", "2020-12-31"]);
+    h.apply("2020-02-01", "2020-03-01");
+    let root = h.render();
+    h.call(root, `time-brush-${part}`, "onPointerDown", h.event(50));
+    h.call(root, `time-brush-${part}`, "onPointerMove", h.event(60));
+    root = h.render();
+    const values = () =>
+      root
+        .filter((item) => item.props.role === "slider")
+        .map((item) => item.props["aria-valuenow"]);
+    expect(values()).toEqual([
+      at(part === "start" ? "2020-02-10" : "2020-02-01"),
+      at(part === "end" ? "2020-03-11" : "2020-03-01"),
+    ]);
+    h.resize(200);
+    h.call(root, `time-brush-${part}`, "onPointerMove", h.event(60));
+    root = h.render();
+    expect(values()).toEqual([
+      at(part === "start" ? "2020-02-10" : "2020-02-01"),
+      at(part === "end" ? "2020-03-11" : "2020-03-01"),
+    ]);
+    h.call(root, `time-brush-${part}`, "onPointerUp", h.event(60));
+    expect(h.range).toEqual({
+      start: at(part === "start" ? "2020-02-10" : "2020-02-01"),
+      end: at(part === "end" ? "2020-03-11" : "2020-03-01"),
+    });
+    expect(h.changes).toHaveBeenCalledTimes(1);
+    expect(h.target.releasePointerCapture).toHaveBeenCalledTimes(1);
+  });
+
+it("cancels resize when track vanishes or owner/model changes", () => {
+  for (const part of ["start", "end"] as const)
+    for (const change of ["width", "owner", "model"] as const) {
+      hooks.cells = [];
+      const h = setup(["2020-01-01", "2020-12-31"]);
+      h.apply("2020-02-01", "2020-03-01");
+      const original = h.range;
+      const root = h.render();
+      h.call(root, `time-brush-${part}`, "onPointerDown", h.event(50));
+      h.call(root, `time-brush-${part}`, "onPointerMove", h.event(60));
+      if (change === "width") h.resize(0);
+      else {
+        if (change === "owner") h.replace();
+        else h.replaceModel();
+        hooks.cleanup?.();
+        h.render();
+      }
+      h.call(root, `time-brush-${part}`, "onPointerUp", h.event(60));
+      h.render();
+      expect(h.range).toEqual(original);
+      expect(h.changes).not.toHaveBeenCalled();
+      expect(h.target.releasePointerCapture).toHaveBeenCalledTimes(1);
+    }
+});
+
+it("preserves manual coarse offsets and reversal after extreme overshoot", () => {
+  for (const size of ["week", "month", "year"] as const)
+    for (const part of ["start", "end"] as const)
+      for (const reverse of [false, true]) {
+        hooks.cells = [];
+        const h = setup(["2019-01-01", "2021-12-31"], 400, size);
+        h.apply("2020-02-13", "2020-06-19");
+        const original = h.range;
+        let root = h.render();
+        h.call(root, `time-brush-${part}`, "onPointerDown", h.event(50));
+        const destination = part === "start" ? -1e12 : 1e12;
+        h.call(
+          root,
+          `time-brush-${part}`,
+          "onPointerMove",
+          h.event(destination),
+        );
+        root = h.render();
+        h.call(
+          root,
+          `time-brush-${part}`,
+          "onPointerUp",
+          h.event(reverse ? 50 : destination),
+        );
+        expect(h.range).toEqual(
+          reverse
+            ? original
+            : {
+                start:
+                  part === "start"
+                    ? at(size === "week" ? "2018-12-31" : "2019-01-01")
+                    : original.start,
+                end:
+                  part === "end"
+                    ? at(size === "week" ? "2022-01-03" : "2022-01-01")
+                    : original.end,
+              },
+        );
+        expect(h.changes).toHaveBeenCalledTimes(1);
+      }
 });
 
 it("keeps separate touch-sized move and edge targets for a subpixel manual range", () => {
