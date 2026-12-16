@@ -16,6 +16,7 @@ interface Gesture {
   pointer: number;
   part: BrushPart;
   anchor: number;
+  clientX: number;
   original: TimeRange;
   owner: TimeControlsState;
   model: TimeModel;
@@ -68,11 +69,17 @@ export function TimeBrush({
   const current = active ?? extent;
   const validOwner = (g: Gesture) =>
     live.current.state === g.owner && live.current.time === g.model;
-  const point = (event: PointerEvent<HTMLButtonElement>) => {
+  const point = (event: PointerEvent<HTMLButtonElement>, g?: Gesture) => {
     const rect = track.current?.getBoundingClientRect();
-    return extent && rect && rect.width > 0
-      ? brushPoint(event.clientX, rect.left, rect.width, extent)
-      : null;
+    if (!extent || !rect || rect.width <= 0) return null;
+    // Resize displacement must remain unsaturated, including grabs outside the
+    // track. Clamp the resulting edge in brushRange, after applying displacement.
+    if (g && (g.part === "start" || g.part === "end"))
+      return (
+        g.anchor +
+        ((event.clientX - g.clientX) / rect.width) * (extent.end - extent.start)
+      );
+    return brushPoint(event.clientX, rect.left, rect.width, extent);
   };
   useLayoutEffect(
     () => () => {
@@ -101,16 +108,19 @@ export function TimeBrush({
       gesture.current
     )
       return;
-    const anchor = point(event);
-    if (anchor === null) return;
+    const at = point(event);
+    if (at === null) return;
     event.preventDefault();
     event.currentTarget.focus({ preventScroll: true });
     event.currentTarget.setPointerCapture(event.pointerId);
     const operation = part === "move" && event.shiftKey ? "create" : part;
+    const anchor =
+      operation === "start" || operation === "end" ? current[operation] : at;
     gesture.current = {
       pointer: event.pointerId,
       part: operation,
       anchor,
+      clientX: event.clientX,
       original: current,
       owner: state,
       model: time,
@@ -138,7 +148,7 @@ export function TimeBrush({
       g.model !== time
     )
       return;
-    const at = point(event);
+    const at = point(event, g);
     if (!validOwner(g) || at === null || !extent) {
       cancel();
       return;

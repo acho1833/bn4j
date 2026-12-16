@@ -304,6 +304,127 @@ it("uses actual resize handlers without off-center grip jumps or intermediate co
           }
 });
 
+for (const part of ["start", "end"] as const)
+  it(`reaches the outer ${part} extent with an offset grip through real handlers`, () => {
+    const h = setup(["2020-01-01", "2020-12-31"]);
+    h.apply("2020-02-01", "2020-03-01");
+    const x = part === "start" ? (31 * 400) / 366 - 8 : (60 * 400) / 366 + 8;
+    const root = h.render();
+    h.call(root, `time-brush-${part}`, "onPointerDown", h.event(x));
+    h.call(
+      root,
+      `time-brush-${part}`,
+      "onPointerUp",
+      h.event(part === "start" ? -100 : 500),
+    );
+    expect(h.range).toEqual({
+      start: at(part === "start" ? "2020-01-01" : "2020-02-01"),
+      end: at(part === "end" ? "2021-01-01" : "2020-03-01"),
+    });
+  });
+
+it("retains raw resize travel at both edges and reverses from overshoot with calendar snapping", () => {
+  for (const manual of [false, true])
+    for (const size of ["day", "month"] as const)
+      for (const part of ["start", "end"] as const)
+        for (const offset of [-8, 8])
+          for (const reverse of [false, true]) {
+            hooks.cells = [];
+            const h = setup(["2020-01-01", "2020-12-31"], 400, size);
+            h.apply(
+              manual ? "2020-02-13" : "2020-02-01",
+              manual ? "2020-06-19" : "2020-03-01",
+            );
+            const original = h.range;
+            const x =
+              (400 * (original[part] - at("2020-01-01"))) / (366 * 86_400_000) +
+              offset;
+            let root = h.render();
+            h.call(root, `time-brush-${part}`, "onPointerDown", h.event(x));
+            h.call(
+              root,
+              `time-brush-${part}`,
+              "onPointerMove",
+              h.event(part === "start" ? -100 : 500),
+            );
+            expect(h.changes).not.toHaveBeenCalled();
+            root = h.render();
+            const destination = reverse
+              ? x + (part === "start" ? 10 : -10)
+              : part === "start"
+                ? -200
+                : 600;
+            h.call(
+              root,
+              `time-brush-${part}`,
+              "onPointerUp",
+              h.event(destination),
+            );
+            const start = !reverse
+              ? "2020-01-01"
+              : size === "month"
+                ? manual
+                  ? "2020-02-13"
+                  : "2020-02-01"
+                : manual
+                  ? "2020-02-22"
+                  : "2020-02-10";
+            const end = !reverse
+              ? "2021-01-01"
+              : size === "month"
+                ? manual
+                  ? "2020-06-19"
+                  : "2020-03-01"
+                : manual
+                  ? "2020-06-10"
+                  : "2020-02-21";
+            expect(h.range).toEqual({
+              start: part === "start" ? at(start) : original.start,
+              end: part === "end" ? at(end) : original.end,
+            });
+            expect(h.range.start).toBeLessThan(h.range.end);
+            expect(h.changes).toHaveBeenCalledTimes(1);
+            expect(h.target.releasePointerCapture).toHaveBeenCalledTimes(1);
+          }
+});
+
+it("preserves no-motion identity and displacement for near-edge grips outside the track", () => {
+  for (const part of ["start", "end"] as const)
+    for (const offset of [-8, 8])
+      for (const travel of [0, -100, 100]) {
+        hooks.cells = [];
+        const h = setup(["2020-01-01", "2020-12-31"]);
+        h.apply("2020-01-02", "2020-12-31");
+        const original = h.range;
+        const x = (part === "start" ? 400 / 366 : (365 * 400) / 366) + offset;
+        const root = h.render();
+        h.call(root, `time-brush-${part}`, "onPointerDown", h.event(x));
+        h.call(root, `time-brush-${part}`, "onPointerUp", h.event(x + travel));
+        if (!travel) {
+          const action = h.changes.mock.calls[0][0];
+          if (action.type !== "range") throw Error("expected range action");
+          expect(action.range).toBe(original);
+          expect(h.range).toEqual(original);
+        } else
+          expect(h.range).toEqual({
+            start: at(
+              part === "start"
+                ? travel < 0
+                  ? "2020-01-01"
+                  : "2020-04-02"
+                : "2020-01-02",
+            ),
+            end: at(
+              part === "end"
+                ? travel > 0
+                  ? "2021-01-01"
+                  : "2020-10-01"
+                : "2020-12-31",
+            ),
+          });
+      }
+});
+
 it("keeps background reachable before selection and supports pointer move and both edge resizes", () => {
   const h = setup();
   let root = h.render();
