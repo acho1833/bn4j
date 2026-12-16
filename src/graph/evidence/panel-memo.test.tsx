@@ -170,7 +170,8 @@ it("reuses every row and source option across both unapplied drafts while contro
 it("refreshes selection, callbacks, same-ID replacement data, projection and metric drill-down", () => {
   const first = vi.fn();
   const latest = vi.fn();
-  let props: ComponentProps<typeof EvidencePanel>;
+  let props!: ComponentProps<typeof EvidencePanel>;
+  const defaultFilter: ComponentProps<typeof GraphWorkspace>["filter"] = {};
   const workspace = (
     g: Graph,
     callback = first,
@@ -178,7 +179,7 @@ it("refreshes selection, callbacks, same-ID replacement data, projection and met
       kind: "relationship",
       id: "001",
     },
-    filter = {},
+    filter = defaultFilter,
   ) => {
     const tree = run("workspace", () =>
       GraphWorkspace({
@@ -194,6 +195,9 @@ it("refreshes selection, callbacks, same-ID replacement data, projection and met
     return run("panel", () => EvidencePanel(props));
   };
   let panel = workspace(graph);
+  const initialProps = props;
+  expect(initialProps.graph).toBe(graph);
+  expect(initialProps.selection).toEqual({ kind: "relationship", id: "001" });
   const buttons = (tree: ReactNode) =>
     elements(find(tree, (e) => e.type === "tbody")).filter(
       (e) => e.type === "button",
@@ -203,6 +207,19 @@ it("refreshes selection, callbacks, same-ID replacement data, projection and met
     false,
   ]);
   panel = workspace(graph, latest);
+  const callbackProps = props;
+  expect(callbackProps.graph).toBe(initialProps.graph);
+  expect(callbackProps.projection.relationships).toBe(
+    initialProps.projection.relationships,
+  );
+  expect(callbackProps.selection?.kind).toBe(initialProps.selection?.kind);
+  expect(callbackProps.selection?.id).toBe(initialProps.selection?.id);
+  expect(initialProps.onSelectionChange).toBe(first);
+  expect(callbackProps.onSelectionChange).toBe(latest);
+  expect(buttons(panel).map((e) => e.props["aria-pressed"])).toEqual([
+    true,
+    false,
+  ]);
   (buttons(panel)[0].props.onClick as () => void)();
   expect(latest).toHaveBeenCalledExactlyOnceWith({
     kind: "relationship",
@@ -210,6 +227,15 @@ it("refreshes selection, callbacks, same-ID replacement data, projection and met
   });
   expect(first).not.toHaveBeenCalled();
   panel = workspace(graph, latest, { kind: "node", id: "001" });
+  const kindProps = props;
+  expect(kindProps.graph).toBe(callbackProps.graph);
+  expect(kindProps.projection.relationships).toBe(
+    callbackProps.projection.relationships,
+  );
+  expect(kindProps.selection?.kind).toBe("node");
+  expect(callbackProps.selection?.kind).toBe("relationship");
+  expect(kindProps.selection?.id).toBe(callbackProps.selection?.id);
+  expect(kindProps.onSelectionChange).toBe(callbackProps.onSelectionChange);
   expect(buttons(panel).map((e) => e.props["aria-pressed"])).toEqual([
     false,
     false,
