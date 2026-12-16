@@ -31,6 +31,26 @@ export function nextBoundary(
 
 const clamp = (value: number, min: number, max: number) =>
   Math.max(min, Math.min(max, value));
+
+function moveStart(
+  value: number,
+  size: Granularity,
+  direction: number,
+): number {
+  if (size !== "month" && size !== "year")
+    return value + direction * (size === "week" ? 7 : 1) * day;
+  const date = new Date(value);
+  const originalDay = date.getUTCDate();
+  // Set the day first so native calendar overflow cannot skip the target bucket.
+  date.setUTCDate(1);
+  if (size === "month") date.setUTCMonth(date.getUTCMonth() + direction);
+  else date.setUTCFullYear(date.getUTCFullYear() + direction);
+  const last = new Date(date);
+  last.setUTCMonth(last.getUTCMonth() + 1, 0);
+  date.setUTCDate(Math.min(originalDay, last.getUTCDate()));
+  return date.getTime();
+}
+
 export function brushPoint(
   x: number,
   left: number,
@@ -115,8 +135,7 @@ export function keyboardRange(
         ? extent.start - original.start
         : key === "End"
           ? extent.end - original.end
-          : nextBoundary(original.start, size, direction) -
-            floorBoundary(original.start, size);
+          : moveStart(original.start, size, direction) - original.start;
     const bounded = clamp(
       delta,
       extent.start - original.start,

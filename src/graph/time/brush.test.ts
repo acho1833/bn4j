@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { loadedTimeEvidence } from "../evidence/state";
 import {
   brushPoint,
   brushRange,
@@ -16,6 +17,119 @@ const range = (start: string, end: string) => ({
 const extent = range("2020-01-01", "2021-01-01");
 
 describe("calendar brush", () => {
+  it("moves March 31 into February rather than remaining in March (seed 7164285)", () => {
+    expect(
+      keyboardRange(
+        "move",
+        range("2024-03-31", "2024-04-01"),
+        "ArrowLeft",
+        range("2024-01-01", "2024-05-01"),
+        "month",
+      ),
+    ).toEqual(range("2024-02-29", "2024-03-01"));
+  });
+  it.each([
+    ["2023-03-31", "ArrowLeft", "month", "2023-02-28"],
+    ["2024-01-31", "ArrowRight", "month", "2024-02-29"],
+    ["2023-01-31", "ArrowUp", "month", "2023-02-28"],
+    ["2024-05-31", "ArrowDown", "month", "2024-04-30"],
+    ["2024-02-29", "ArrowRight", "year", "2025-02-28"],
+    ["2024-02-29", "ArrowLeft", "year", "2023-02-28"],
+    ["2024-12-31", "ArrowRight", "month", "2025-01-31"],
+    ["2024-01-31", "ArrowLeft", "month", "2023-12-31"],
+    ["2024-03-15", "ArrowLeft", "month", "2024-02-15"],
+    ["2024-01-15", "ArrowRight", "month", "2024-02-15"],
+    ["2024-03-31", "ArrowLeft", "week", "2024-03-24"],
+    ["2024-03-31", "ArrowRight", "day", "2024-04-01"],
+  ] as const)(
+    "moves %s %s by %s to %s while retaining duration",
+    (start, key, size, expected) => {
+      const original = { start: at(start), end: at(start) + 3 * 86_400_000 };
+      expect(
+        keyboardRange(
+          "move",
+          original,
+          key,
+          range("2022-01-01", "2026-01-01"),
+          size,
+        ),
+      ).toEqual({
+        start: at(expected),
+        end: at(expected) + 3 * 86_400_000,
+      });
+    },
+  );
+  it("limits calendar movement by both extents and retains Home/End width", () => {
+    const original = range("2024-03-31", "2024-04-03");
+    const limits = range("2024-03-15", "2024-04-15");
+    for (const key of ["ArrowLeft", "Home"])
+      expect(keyboardRange("move", original, key, limits, "month")).toEqual(
+        range("2024-03-15", "2024-03-18"),
+      );
+    for (const key of ["ArrowRight", "End"])
+      expect(keyboardRange("move", original, key, limits, "month")).toEqual(
+        range("2024-04-12", "2024-04-15"),
+      );
+  });
+  it("rechecks QA fixture membership after the original March 31 ArrowLeft", () => {
+    const graph = {
+      nodes: ["A", "B", "C"].map((id) => ({
+        id,
+        labels: ["Person"],
+        properties: { name: id + 7164285 },
+      })),
+      relationships: [
+        ["a", "B", "2024-03-31"],
+        ["b", "B", "2024-02-29"],
+        ["c", "C", "2024-03-02"],
+        ["d", "A", "2024-01-15"],
+        ["e", "B", "2024-04-10"],
+      ].map(([id, target, since]) => ({
+        id,
+        source: "A",
+        target,
+        type: "KNOWS",
+        properties: { since },
+      })),
+    };
+    const original = range("2024-03-31", "2024-04-01");
+    const moved = keyboardRange(
+      "move",
+      original,
+      "ArrowLeft",
+      range("2024-01-01", "2024-05-01"),
+      "month",
+    );
+    expect(moved).toEqual(range("2024-02-29", "2024-03-01"));
+    for (const [selectedRange, ids, state] of [
+      [original, ["a"], "visible"],
+      [moved, ["b"], "filtered-out"],
+    ] as const) {
+      const result = loadedTimeEvidence(
+        graph,
+        "synthetic",
+        { sourceId: "A", direction: "outgoing", relationshipType: "KNOWS" },
+        { field: "since", granularity: "month", range: selectedRange },
+        { kind: "relationship", id: "a" },
+      );
+      if (result.kind !== "ready") throw new Error("Expected ready");
+      expect(result.projection.representedRecordIds).toEqual(ids);
+      expect(
+        result.projection.relationships.map((record) => record.id),
+      ).toEqual(ids);
+      expect(result.time.rangeResults.recordIds).toEqual(ids);
+      expect(result.projection.selection.state).toBe(state);
+      if (!("entity" in result.projection.selection))
+        throw new Error("Expected canonical selection");
+      expect(result.projection.selection.entity).toBe(graph.relationships[0]);
+      expect(result.time.buckets.map((bucket) => bucket.recordIds)).toEqual([
+        ["d"],
+        ["b"],
+        ["a", "c"],
+        ["e"],
+      ]);
+    }
+  });
   it("resizes from the original boundary for grips on either side in both directions", () => {
     const pixel = (extent.end - extent.start) / 400;
     for (const original of [
