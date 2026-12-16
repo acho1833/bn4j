@@ -17,6 +17,20 @@ const range = (start: string, end: string) => ({
 const extent = range("2020-01-01", "2021-01-01");
 
 describe("calendar brush", () => {
+  it("drags March 31 to February 29 with keyboard parity (seed 7164286)", () => {
+    const limits = range("2024-01-01", "2024-05-01");
+    const original = range("2024-03-31", "2024-04-01");
+    const anchor = brushPoint(905, 0, 1210, limits);
+    const point = brushPoint(595, 0, 1210, limits);
+    expect(anchor).toBe(at("2024-03-31") + 43_200_000);
+    expect(point).toBe(at("2024-02-29") + 43_200_000);
+    const moved = brushRange("move", original, anchor, point, limits, "month");
+    expect(moved).toEqual(range("2024-02-29", "2024-03-01"));
+    expect(moved.end - moved.start).toBe(86_400_000);
+    expect(moved).toEqual(
+      keyboardRange("move", original, "ArrowLeft", limits, "month"),
+    );
+  });
   it("moves March 31 into February rather than remaining in March (seed 7164285)", () => {
     expect(
       keyboardRange(
@@ -27,6 +41,54 @@ describe("calendar brush", () => {
         "month",
       ),
     ).toEqual(range("2024-02-29", "2024-03-01"));
+  });
+  it.each([
+    ["2023-03-31", "2023-02-28", "month", "2023-02-28"],
+    ["2024-01-31", "2024-02-29", "month", "2024-02-29"],
+    ["2024-02-29", "2024-03-31", "month", "2024-03-29"],
+    ["2024-03-15", "2024-02-20", "month", "2024-02-15"],
+    ["2024-03-15", "2024-03-31", "month", "2024-03-15"],
+    ["2024-02-29", "2025-02-28", "year", "2025-02-28"],
+    ["2024-02-29", "2023-02-28", "year", "2023-02-28"],
+    ["2024-03-31", "2024-03-24", "week", "2024-03-24"],
+    ["2024-03-31", "2024-04-01", "day", "2024-04-01"],
+  ] as const)(
+    "drags a one-day range from %s into %s at %s grain to %s",
+    (start, destination, size, expected) => {
+      const original = { start: at(start), end: at(start) + 86_400_000 };
+      const limits = range("2022-01-01", "2026-01-01");
+      expect(
+        brushRange(
+          "move",
+          original,
+          original.start + 43_200_000,
+          at(destination) + 43_200_000,
+          limits,
+          size,
+        ),
+      ).toEqual({ start: at(expected), end: at(expected) + 86_400_000 });
+    },
+  );
+  it("clamps calendar pointer movement to both extent edges", () => {
+    const original = range("2024-03-31", "2024-04-01");
+    const limits = range("2024-03-15", "2024-04-15");
+    for (const [point, expected] of [
+      [limits.start, range("2024-03-31", "2024-04-01")],
+      [limits.end, range("2024-04-14", "2024-04-15")],
+    ] as const)
+      expect(
+        brushRange("move", original, original.start, point, limits, "month"),
+      ).toEqual(expected);
+    expect(
+      brushRange(
+        "move",
+        original,
+        original.start,
+        at("2024-02-29"),
+        limits,
+        "month",
+      ),
+    ).toEqual(range("2024-03-15", "2024-03-16"));
   });
   it.each([
     ["2023-03-31", "ArrowLeft", "month", "2023-02-28"],
@@ -101,9 +163,18 @@ describe("calendar brush", () => {
       "month",
     );
     expect(moved).toEqual(range("2024-02-29", "2024-03-01"));
+    const dragged = brushRange(
+      "move",
+      original,
+      brushPoint(905, 0, 1210, range("2024-01-01", "2024-05-01")),
+      brushPoint(595, 0, 1210, range("2024-01-01", "2024-05-01")),
+      range("2024-01-01", "2024-05-01"),
+      "month",
+    );
     for (const [selectedRange, ids, state] of [
       [original, ["a"], "visible"],
       [moved, ["b"], "filtered-out"],
+      [dragged, ["b"], "filtered-out"],
     ] as const) {
       const result = loadedTimeEvidence(
         graph,

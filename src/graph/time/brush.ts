@@ -83,8 +83,25 @@ export function brushRange(
       end: ceil(Math.max(anchor, point)),
     };
   if (part === "move") {
+    let displacement = floorBoundary(point, size) - floorBoundary(anchor, size);
+    // A range contained in one calendar bucket follows the same clamped
+    // calendar move as the keyboard. Boundary durations alone lose month-end
+    // days. Spanning ranges retain their existing manual grip displacement.
+    if (
+      (size === "month" || size === "year") &&
+      original.end <= nextBoundary(original.start, size)
+    ) {
+      const from = new Date(anchor);
+      const to = new Date(point);
+      const years = to.getUTCFullYear() - from.getUTCFullYear();
+      const steps =
+        size === "year"
+          ? years
+          : years * 12 + to.getUTCMonth() - from.getUTCMonth();
+      displacement = moveStart(original.start, size, steps) - original.start;
+    }
     const delta = clamp(
-      floorBoundary(point, size) - floorBoundary(anchor, size),
+      displacement,
       extent.start - original.start,
       extent.end - original.end,
     );
