@@ -108,21 +108,16 @@ export function GraphWorkspace({
     if (controlledFilter === undefined) setLocalFilter(next);
     onFilterChange?.(next);
   }
+  // Membership and time diagnostics do not depend on the current selection.
   const timeEvidence = useMemo(
     () =>
       timeState.field === null
         ? null
-        : loadedTimeEvidence(
-            graph,
-            provenance,
-            filter,
-            {
-              field: timeState.field,
-              granularity: timeState.granularity,
-              range: timeState.range,
-            },
-            selection ?? undefined,
-          ),
+        : loadedTimeEvidence(graph, provenance, filter, {
+            field: timeState.field,
+            granularity: timeState.granularity,
+            range: timeState.range,
+          }),
     [
       graph,
       provenance,
@@ -130,7 +125,6 @@ export function GraphWorkspace({
       timeState.field,
       timeState.granularity,
       timeState.range,
-      selection,
     ],
   );
   const membership = useMemo(
@@ -145,23 +139,20 @@ export function GraphWorkspace({
     selection?.kind === "node"
       ? membership.nodes.some((node) => node.id === selection.id)
       : membership.relationships.some((record) => record.id === selection?.id);
-  const projection =
-    timeEvidence?.kind === "ready"
-      ? timeEvidence.projection
-      : {
-          ...membership,
-          selection: !selection
-            ? { state: "none" as const }
-            : !selected
-              ? { state: "missing" as const, selection }
-              : {
-                  state: visibleSelection
-                    ? ("visible" as const)
-                    : ("filtered-out" as const),
-                  selection,
-                  entity: selected.entity,
-                },
-        };
+  const projection = {
+    ...membership,
+    selection: !selection
+      ? { state: "none" as const }
+      : !selected
+        ? { state: "missing" as const, selection }
+        : {
+            state: visibleSelection
+              ? ("visible" as const)
+              : ("filtered-out" as const),
+            selection,
+            entity: selected.entity,
+          },
+  };
   const visibleGraph = useMemo<Graph>(
     () => ({
       nodes: membership.nodes,
