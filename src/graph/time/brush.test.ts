@@ -17,6 +17,103 @@ const range = (start: string, end: string) => ({
 const extent = range("2020-01-01", "2021-01-01");
 
 describe("calendar brush", () => {
+  it("moves padded month grips from the contained day without a tiny-movement jump (seed 7164291)", () => {
+    const limits = range("2024-01-01", "2024-05-01");
+    for (const [start, end, down, drop, expected, key] of [
+      ["2024-03-31", "2024-04-01", 915, 595, "2024-02-29", "ArrowLeft"],
+      ["2024-03-01", "2024-03-02", 595, 915, "2024-04-01", "ArrowRight"],
+    ] as const) {
+      const original = range(start, end);
+      const anchor = brushPoint(down, 0, 1210, limits);
+      expect(anchor < original.start || anchor >= original.end).toBe(true);
+      for (const dx of [-1, 0, 1])
+        expect(
+          brushRange(
+            "move",
+            original,
+            anchor,
+            brushPoint(down + dx, 0, 1210, limits),
+            limits,
+            "month",
+          ),
+        ).toEqual(original);
+      const moved = brushRange(
+        "move",
+        original,
+        anchor,
+        brushPoint(drop, 0, 1210, limits),
+        limits,
+        "month",
+      );
+      expect(moved.start).toBe(at(expected));
+      expect(moved.end - moved.start).toBe(86_400_000);
+      expect(moved).toEqual(
+        keyboardRange("move", original, key, limits, "month"),
+      );
+    }
+  });
+  it("rebases padded year grips while retaining displacement across year rollover", () => {
+    const limits = range("2022-01-01", "2027-01-01");
+    const width = (limits.end - limits.start) / 86_400_000;
+    for (const [start, end, anchorDate, dropDate, expected, key] of [
+      [
+        "2024-12-31",
+        "2025-01-01",
+        "2025-01-02",
+        "2024-01-02",
+        "2023-12-31",
+        "ArrowLeft",
+      ],
+      [
+        "2024-01-01",
+        "2024-01-02",
+        "2023-12-31",
+        "2024-12-31",
+        "2025-01-01",
+        "ArrowRight",
+      ],
+    ] as const) {
+      const original = range(start, end);
+      const x = (date: string) => (at(date) - limits.start) / 86_400_000;
+      const anchor = brushPoint(x(anchorDate), 0, width, limits);
+      expect(
+        brushRange(
+          "move",
+          original,
+          anchor,
+          original.start + 43_200_000,
+          limits,
+          "year",
+        ),
+      ).toEqual(original);
+      for (const dx of [-0.01, 0, 0.01])
+        expect(
+          brushRange(
+            "move",
+            original,
+            anchor,
+            brushPoint(x(anchorDate) + dx, 0, width, limits),
+            limits,
+            "year",
+          ),
+        ).toEqual(original);
+      const moved = brushRange(
+        "move",
+        original,
+        anchor,
+        brushPoint(x(dropDate), 0, width, limits),
+        limits,
+        "year",
+      );
+      expect(moved).toEqual({
+        start: at(expected),
+        end: at(expected) + 86_400_000,
+      });
+      expect(moved).toEqual(
+        keyboardRange("move", original, key, limits, "year"),
+      );
+    }
+  });
   it("drags March 31 to February 29 with keyboard parity (seed 7164286)", () => {
     const limits = range("2024-01-01", "2024-05-01");
     const original = range("2024-03-31", "2024-04-01");
@@ -144,7 +241,7 @@ describe("calendar brush", () => {
         ["a", "B", "2024-03-31"],
         ["b", "B", "2024-02-29"],
         ["c", "C", "2024-03-02"],
-        ["d", "A", "2024-01-15"],
+        ["d", "A", "2024-01-31"],
         ["e", "B", "2024-04-10"],
       ].map(([id, target, since]) => ({
         id,
@@ -171,10 +268,21 @@ describe("calendar brush", () => {
       range("2024-01-01", "2024-05-01"),
       "month",
     );
+    const padded = brushRange(
+      "move",
+      original,
+      brushPoint(915, 0, 1210, range("2024-01-01", "2024-05-01")),
+      brushPoint(595, 0, 1210, range("2024-01-01", "2024-05-01")),
+      range("2024-01-01", "2024-05-01"),
+      "month",
+    );
+    expect(padded).toEqual(range("2024-02-29", "2024-03-01"));
+    expect(padded.end - padded.start).toBe(86_400_000);
     for (const [selectedRange, ids, state] of [
       [original, ["a"], "visible"],
       [moved, ["b"], "filtered-out"],
       [dragged, ["b"], "filtered-out"],
+      [padded, ["b"], "filtered-out"],
     ] as const) {
       const result = loadedTimeEvidence(
         graph,

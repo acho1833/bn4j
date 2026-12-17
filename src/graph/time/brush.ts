@@ -91,8 +91,15 @@ export function brushRange(
       (size === "month" || size === "year") &&
       original.end <= nextBoundary(original.start, size)
     ) {
-      const from = new Date(anchor);
-      const to = new Date(point);
+      // The minimum-width move grip can extend beyond the selected interval.
+      // Rebase such grabs to its contained center, retaining pointer travel;
+      // otherwise the padded origin adds an unrelated calendar bucket step.
+      const grip =
+        anchor >= original.start && anchor < original.end
+          ? anchor
+          : original.start + (original.end - original.start) / 2;
+      const from = new Date(grip);
+      const to = new Date(grip + point - anchor);
       const years = to.getUTCFullYear() - from.getUTCFullYear();
       const steps =
         size === "year"
