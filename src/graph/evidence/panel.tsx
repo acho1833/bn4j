@@ -1,11 +1,17 @@
 "use client";
 
-import { useId, useRef, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { nodeCaption } from "../inspector/caption";
 import type { EntitySelection } from "../inspector/selection";
 import type { Graph } from "../model";
 import type { LoadedProjection, ProjectionFilter } from "../model/projection";
+import { TimeControls } from "../time/controls";
+import type {
+  TimeControlsAction,
+  TimeControlsState,
+} from "../time/controls-state";
+import type { TimeModel } from "../time/model";
 import { type EvidenceMetric, evidenceRows } from "./state";
 import "./panel.css";
 
@@ -16,6 +22,10 @@ export function EvidencePanel({
   onFilterChange,
   selection,
   onSelectionChange,
+  timeState,
+  time,
+  onTimeChange,
+  timeKey,
 }: {
   graph: Graph;
   projection: LoadedProjection<string>;
@@ -23,19 +33,83 @@ export function EvidencePanel({
   onFilterChange: (filter: ProjectionFilter) => void;
   selection: EntitySelection | null;
   onSelectionChange: (selection: EntitySelection) => void;
+  timeState?: TimeControlsState;
+  time?: TimeModel | null;
+  onTimeChange?: (action: TimeControlsAction) => void;
+  timeKey?: number;
 }) {
   const [metric, setMetric] = useState<EvidenceMetric>("records");
   const details = useRef<HTMLDetailsElement>(null);
   const table = useRef<HTMLElement>(null);
   const tableId = useId();
-  const rows = evidenceRows(projection.relationships, metric);
-  const loops = evidenceRows(projection.relationships, "loops").length;
-  const loadedLoops = evidenceRows(graph.relationships, "loops").length;
+  const rows = useMemo(
+    () => evidenceRows(projection.relationships, metric),
+    [projection.relationships, metric],
+  );
+  const loops = useMemo(
+    () => evidenceRows(projection.relationships, "loops").length,
+    [projection.relationships],
+  );
+  const loadedLoops = useMemo(
+    () => evidenceRows(graph.relationships, "loops").length,
+    [graph.relationships],
+  );
   // Index values keep empty opaque IDs and literal type strings selectable.
   const sources = graph.nodes;
-  const types = [
-    ...new Set(graph.relationships.map((record) => record.type)),
-  ].sort();
+  const types = useMemo(
+    () => [...new Set(graph.relationships.map((record) => record.type))].sort(),
+    [graph.relationships],
+  );
+  const sourceOptions = useMemo(
+    () =>
+      sources.map((node, index) => (
+        <option key={node.id} value={index}>
+          {nodeCaption(graph, node.id)} · {JSON.stringify(node.id)}
+        </option>
+      )),
+    [graph, sources],
+  );
+  const rowElements = useMemo(
+    () =>
+      rows.map((record) => (
+        <tr
+          key={record.id}
+          className={
+            selection?.kind === "relationship" && selection.id === record.id
+              ? "selected"
+              : undefined
+          }
+        >
+          <td>
+            <Button
+              variant="link"
+              aria-pressed={
+                selection?.kind === "relationship" && selection.id === record.id
+              }
+              onClick={() =>
+                onSelectionChange({
+                  kind: "relationship",
+                  id: record.id,
+                })
+              }
+            >
+              {JSON.stringify(record.id)}
+            </Button>
+          </td>
+          <td>
+            {JSON.stringify(record.source)} → {JSON.stringify(record.target)}
+          </td>
+          <td>
+            {record.type}
+            {record.source === record.target ? " · loop" : ""}
+          </td>
+          <td>
+            <code>{JSON.stringify(record.properties)}</code>
+          </td>
+        </tr>
+      )),
+    [rows, selection?.kind, selection?.id, onSelectionChange],
+  );
   function reveal(next: EvidenceMetric) {
     setMetric(next);
     if (details.current) details.current.open = true;
@@ -93,7 +167,11 @@ export function EvidencePanel({
         <p role="status">
           Selected {projection.selection.selection.kind}{" "}
           {JSON.stringify(projection.selection.selection.id)} is hidden by local
-          filters. Clear filters to reveal it; selection is retained.
+          filters.{" "}
+          {time?.range
+            ? "Clear time range and, if needed, local filters to reveal it"
+            : "Clear filters to reveal it"}
+          ; selection is retained.
         </p>
       )}
       <details ref={details}>
@@ -126,11 +204,7 @@ export function EvidencePanel({
                     Unavailable source · {JSON.stringify(filter.sourceId)}
                   </option>
                 )}
-              {sources.map((node, index) => (
-                <option key={node.id} value={index}>
-                  {nodeCaption(graph, node.id)} · {JSON.stringify(node.id)}
-                </option>
-              ))}
+              {sourceOptions}
             </select>
           </label>
           <label>
@@ -189,6 +263,15 @@ export function EvidencePanel({
             Clear local filters
           </Button>
         </div>
+        {timeState && onTimeChange && (
+          <TimeControls
+            key={timeKey}
+            graph={graph}
+            state={timeState}
+            time={time ?? null}
+            onChange={onTimeChange}
+          />
+        )}
         <p>
           Loaded snapshot only · {projection.scope}. Local filters never fetch.
           Database completeness is not inferred; retained pages may be partial.
@@ -222,48 +305,7 @@ export function EvidencePanel({
                 <th>Stored properties</th>
               </tr>
             </thead>
-            <tbody>
-              {rows.map((record) => (
-                <tr
-                  key={record.id}
-                  className={
-                    selection?.kind === "relationship" &&
-                    selection.id === record.id
-                      ? "selected"
-                      : undefined
-                  }
-                >
-                  <td>
-                    <Button
-                      variant="link"
-                      aria-pressed={
-                        selection?.kind === "relationship" &&
-                        selection.id === record.id
-                      }
-                      onClick={() =>
-                        onSelectionChange({
-                          kind: "relationship",
-                          id: record.id,
-                        })
-                      }
-                    >
-                      {JSON.stringify(record.id)}
-                    </Button>
-                  </td>
-                  <td>
-                    {JSON.stringify(record.source)} →{" "}
-                    {JSON.stringify(record.target)}
-                  </td>
-                  <td>
-                    {record.type}
-                    {record.source === record.target ? " · loop" : ""}
-                  </td>
-                  <td>
-                    <code>{JSON.stringify(record.properties)}</code>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
+            <tbody>{rowElements}</tbody>
           </table>
           {!rows.length && <p>No contributing records in this view.</p>}
         </section>

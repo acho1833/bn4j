@@ -59,8 +59,117 @@
   outline: 2px solid var(--ring);
   outline-offset: -2px;
 }
+.time-controls {
+  border-block: 1px solid var(--line);
+  padding-block: 8px;
+}
+.time-controls label {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 4px 8px 4px 0;
+  max-width: 100%;
+}
+.time-controls input,
+.time-controls select {
+  color: inherit;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 6px;
+  width: 180px;
+  max-width: 100%;
+}
+.time-controls :focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.time-controls [aria-invalid="true"] {
+  border-style: dashed;
+}
+.time-histogram {
+  list-style: none;
+  padding: 0;
+  max-height: 160px;
+  overflow: auto;
+}
+.time-histogram li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin-block: 4px;
+}
+.time-histogram meter {
+  width: 90px;
+  accent-color: var(--ring);
+}
 @media (max-width: 700px) {
   .evidence-table {
     max-height: 150px;
   }
+}
+.time-brush {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.time-brush-track {
+  position: relative;
+  height: 132px;
+  margin: 12px 24px;
+  border: 1px solid currentColor;
+  isolation: isolate;
+}
+.time-brush-bars {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: end;
+  gap: 1px;
+  pointer-events: none;
+}
+.time-brush-bars span {
+  flex: 1;
+  min-width: 0;
+  background: currentColor;
+  opacity: 0.55;
+}
+.time-brush-track button {
+  position: absolute;
+  touch-action: pan-y;
+  border-radius: 0;
+}
+.time-brush-background {
+  inset: 0;
+  height: 100%;
+  width: 100%;
+  background: transparent;
+  cursor: crosshair;
+}
+.time-brush-selection {
+  top: 44px;
+  height: 44px;
+  transform: translateX(-50%);
+  background: color-mix(in srgb, currentColor 15%, transparent);
+  border: 2px solid currentColor;
+  cursor: grab;
+  min-width: 44px;
+}
+.time-brush-handle {
+  top: 0;
+  width: 44px;
+  height: 44px;
+  transform: translateX(-50%);
+  background: color-mix(in srgb, var(--background, white) 85%, transparent);
+  border: 2px solid currentColor;
+  cursor: ew-resize;
+  z-index: 1;
+}
+.time-brush-end {
+  top: 88px;
+}
+.time-brush .time-brush-track button:focus-visible {
+  outline: 3px solid currentColor;
+  outline-offset: -4px;
+  box-shadow: none;
 }

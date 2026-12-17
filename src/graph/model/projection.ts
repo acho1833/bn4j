@@ -81,11 +81,14 @@ const byId = (a: { readonly id: string }, b: { readonly id: string }) =>
  * Links sort by (source, target, type); records and entity arrays sort by ID.
  * Input entities and scope retain reference identity; only owned containers are
  * frozen. Validation, I/O, fetching and completeness decisions belong upstream.
+ * Optional record membership restricts visible relationships only; loaded totals,
+ * canonical selection resolution and source/isolated-node behavior stay intact.
  */
 export function projectLoadedGraph<Scope>(
   snapshot: { readonly graph: Graph; readonly scope: Scope },
   filter: ProjectionFilter = {},
   selection?: ProjectionSelection,
+  recordIds?: ReadonlySet<string>,
 ): LoadedProjection<Scope> {
   const { graph, scope } = snapshot;
   const nodesById = new Map(graph.nodes.map((node) => [node.id, node]));
@@ -115,6 +118,7 @@ export function projectLoadedGraph<Scope>(
       selectedEntity = record;
     }
     if (sourceState === "missing") continue;
+    if (recordIds !== undefined && !recordIds.has(record.id)) continue;
     if (
       filter.relationshipType !== undefined &&
       record.type !== filter.relationshipType
