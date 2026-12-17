@@ -8,10 +8,14 @@ import type { TimeControlsAction, TimeControlsState } from "./controls-state";
 import type { Granularity, TimeModel } from "./model";
 
 const pageSize = 48;
-const label = (time: number, granularity: Granularity) =>
-  new Date(time)
-    .toISOString()
-    .slice(0, granularity === "year" ? 4 : granularity === "month" ? 7 : 10);
+const label = (time: number, granularity: Granularity) => {
+  const iso = new Date(time).toISOString();
+  const yearLength = iso.startsWith("+") || iso.startsWith("-") ? 7 : 4;
+  return iso.slice(
+    0,
+    yearLength + (granularity === "year" ? 0 : granularity === "month" ? 3 : 6),
+  );
+};
 
 export function TimeControls({
   graph,

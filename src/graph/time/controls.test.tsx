@@ -79,6 +79,72 @@ afterEach(() => {
   hooks.index = 0;
 });
 
+it.each([
+  [
+    "9999-12-31T23:30:00-01:00",
+    "year",
+    "+010000",
+    "+010000-01-01T00:00:00.000Z",
+  ],
+  [
+    "9999-12-31T23:30:00-01:00",
+    "month",
+    "+010000-01",
+    "+010000-01-01T00:00:00.000Z",
+  ],
+  [
+    "9999-12-31T23:30:00-01:00",
+    "day",
+    "+010000-01-01",
+    "+010000-01-01T00:00:00.000Z",
+  ],
+  ["9999-12-31T23:30:00Z", "year", "9999", "9999-01-01T00:00:00.000Z"],
+  ["9999-12-31T23:30:00Z", "month", "9999-12", "9999-12-01T00:00:00.000Z"],
+  ["9999-12-31T23:30:00Z", "day", "9999-12-31", "9999-12-31T00:00:00.000Z"],
+  ["2024-02-29T12:00:00Z", "week", "2024-02-26", "2024-02-26T00:00:00.000Z"],
+] as const)(
+  "labels real UTC buckets for %s at %s precision (seed 7174283)",
+  (since, granularity, label, start) => {
+    const sample: Graph = {
+      nodes: graph.nodes.slice(0, 2),
+      relationships: [{ ...graph.relationships[0], properties: { since } }],
+    };
+    const state = { ...emptyTimeControls, field: "since", granularity };
+    const time = buildTimeModel(sample, state);
+    if (time.kind !== "ready") throw Error("Expected model");
+    expect(time.buckets).toHaveLength(1);
+    expect(time.buckets[0]).toMatchObject({
+      start: Date.parse(start),
+      recordIds: ["year"],
+      endpointIds: ["A", "B"],
+      relationshipRecords: 1,
+      uniqueNodes: 2,
+    });
+    const root = TimeControls({
+      graph: sample,
+      state,
+      time,
+      onChange: vi.fn(),
+    });
+    const histogram = find<{ children: ReactNode }>(root, "ol");
+    const spans = elements(histogram.children).filter(
+      (element) => element.type === "span",
+    );
+    expect(spans[0].props.children).toEqual([
+      label,
+      granularity === "week" ? " week" : "",
+    ]);
+    const meters = elements(histogram.children).filter(
+      (element) => element.type === "meter",
+    );
+    expect(meters).toHaveLength(1);
+    expect(meters[0].props).toMatchObject({
+      "aria-label": `${label} relationship records`,
+      value: 1,
+    });
+  },
+);
+
 it("runs real field, date, Enter/apply, bucket and clear handlers without replacing applied values on invalid edits", () => {
   let state = emptyTimeControls;
   function render() {
