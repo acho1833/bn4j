@@ -1,0 +1,128 @@
+.panel {
+  box-sizing: border-box;
+  width: min(100%, 460px);
+  min-width: 0;
+  padding: clamp(20px, 5vw, 32px);
+  border: 1px solid var(--border, oklch(0.3618 0.0101 106.8928));
+  border-radius: var(--radius, 0.5rem);
+  background: var(--card, oklch(0.2679 0.0036 106.6427));
+  color: var(--foreground, oklch(0.8074 0.0142 93.0137));
+  font: 14px / 1.5 var(--font-sans, system-ui, sans-serif);
+  color-scheme: dark;
+  overflow-wrap: anywhere;
+}
+.panel *,
+.panel *::before,
+.panel *::after {
+  box-sizing: border-box;
+}
+.eyebrow {
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  color: var(--primary, #de9e82);
+}
+.panel h2 {
+  font-size: 25px;
+  line-height: 1.2;
+  margin: 14px 0 10px;
+  font-weight: 500;
+}
+.intro {
+  margin: 0 0 24px;
+}
+.panel form {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.panel label {
+  font-weight: 600;
+}
+.panel input,
+.panel select {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid var(--input, #66645d);
+  border-radius: 6px;
+  background: var(--muted, #252522);
+  color: inherit;
+  font: inherit;
+}
+.panel button {
+  min-height: 44px;
+  padding: 10px 14px;
+  border-radius: 6px;
+  font: inherit;
+}
+.panel button[data-variant="default"] {
+  background: var(--primary, #d78c6d);
+  color: #000;
+  border: 1px solid transparent;
+}
+.panel button[data-variant="outline"] {
+  background: transparent;
+  color: inherit;
+  border: 1px solid var(--input, #66645d);
+}
+.panel :is(input, select, button):focus-visible {
+  outline: 3px solid var(--ring, #e8ac8f);
+  outline-offset: 3px;
+}
+.panel :disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.help {
+  font-size: 12px;
+  margin: 0 0 8px;
+}
+.options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  gap: 12px;
+  margin-bottom: 12px;
+  min-width: 0;
+}
+.options label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
+}
+.password {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 8px;
+}
+.status {
+  min-height: 3em;
+  margin: 8px 0 0;
+  font-size: 13px;
+}
+.synthetic {
+  border-top: 1px solid var(--border, #55534c);
+  margin-top: 18px;
+  padding-top: 20px;
+  display: grid;
+  gap: 10px;
+}
+.synthetic span {
+  font-size: 12px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .panel button[data-variant],
+  .panel *,
+  .panel *::before,
+  .panel *::after {
+    animation: none;
+    transition: none;
+  }
+}
