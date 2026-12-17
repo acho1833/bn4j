@@ -29,7 +29,11 @@ export function parseEndpoint(input: unknown): string | null {
       !url.hostname.startsWith("[") &&
       !url.hostname
         .split(".")
-        .every((label) => /^[a-z0-9]+(?:[a-z0-9-]*[a-z0-9])?$/i.test(label))
+        .every(
+          (label) =>
+            label.length <= 63 &&
+            /^[a-z0-9]+(?:[a-z0-9-]*[a-z0-9])?$/i.test(label),
+        )
     )
       return null;
     if (authority.endsWith(":")) return null;
