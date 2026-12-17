@@ -265,6 +265,116 @@ it("wires one time membership into graph, evidence and retained inspection, comp
   ).toEqual(emptyTimeControls);
 });
 
+it.each([99, 100])(
+  "reaches an exact time key behind %i substring collisions (seed 7174281)",
+  (collisions) => {
+    const keys = Array.from(
+      { length: collisions },
+      (_, index) => `a${String(index).padStart(3, "0")}_since`,
+    );
+    const many: Graph = {
+      nodes: graph.nodes.slice(0, 2),
+      relationships: [...keys, "since"].map((key) => ({
+        id: key,
+        source: "A",
+        target: "B",
+        type: "KNOWS",
+        properties: { [key]: "2024-02-29" },
+      })),
+    };
+    let state = emptyTimeControls;
+    const onChange = vi.fn(
+      (action: Parameters<typeof updateTimeControls>[1]) => {
+        state = updateTimeControls(state, action);
+      },
+    );
+    function render() {
+      hooks.index = 0;
+      const model =
+        state.field === null
+          ? null
+          : buildTimeModel(many, { ...state, field: state.field });
+      return elements(
+        TimeControls({
+          graph: many,
+          state,
+          time: model?.kind === "ready" ? model : null,
+          onChange,
+        }),
+      );
+    }
+    const picker = () =>
+      render().filter((element) => element.type === "select")[0];
+    const options = () =>
+      elements(picker()).filter((element) => element.type === "option");
+    const search = (value: string) => {
+      const input = render().find((element) => element.props.type === "search");
+      if (!input) throw Error("Missing field search");
+      (input.props.onChange as (event: unknown) => void)({ target: { value } });
+    };
+    expect(
+      options()
+        .slice(1)
+        .map((option) => option.props.children),
+    ).toEqual(
+      [...keys, "since"].slice(0, 100).map((key) => JSON.stringify(key)),
+    );
+    search("since");
+    expect(state.field).toBeNull();
+    expect(onChange).not.toHaveBeenCalled();
+    expect(options()).toHaveLength(101);
+    const exact = options().filter(
+      (option) => option.props.children === JSON.stringify("since"),
+    );
+    expect(exact).toHaveLength(1);
+    const value = String(exact[0].props.value);
+    expect(value).not.toBe("");
+    expect(value).not.toBe("selected");
+    (picker().props.onChange as (event: unknown) => void)({
+      target: { value },
+    });
+    expect(state.field).toBe("since");
+    expect(onChange).toHaveBeenCalledExactlyOnceWith({
+      type: "field",
+      field: "since",
+    });
+    const model = buildTimeModel(many, { ...state, field: "since" });
+    expect(model).toMatchObject({
+      kind: "ready",
+      unknown: { relationshipRecords: collisions },
+      buckets: [
+        { start: Date.UTC(2024, 0, 1), relationshipRecords: 1, uniqueNodes: 2 },
+      ],
+    });
+    expect(
+      render()
+        .filter((element) => element.type === "meter")
+        .map((element) => element.props.value),
+    ).toEqual([1]);
+    search("");
+    expect(state.field).toBe("since");
+    expect(options()).toHaveLength(collisions === 100 ? 102 : 101);
+    expect(
+      options().filter(
+        (option) => option.props.children === JSON.stringify("since"),
+      ),
+    ).toHaveLength(1);
+    search("since");
+    expect(options()).toHaveLength(101);
+    expect(new Set(options().map((option) => option.props.children)).size).toBe(
+      101,
+    );
+    search("missing");
+    expect(state.field).toBe("since");
+    expect(picker().props.value).toBe("selected");
+    expect(options().map((option) => option.props.children)).toEqual([
+      "Time off",
+      JSON.stringify("since"),
+    ]);
+    expect(onChange).toHaveBeenCalledTimes(1);
+  },
+);
+
 it("bounds property and bucket rendering while keeping searched opaque fields and later buckets reachable", () => {
   const many: Graph = {
     nodes: graph.nodes,

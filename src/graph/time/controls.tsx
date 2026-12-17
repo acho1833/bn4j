@@ -40,6 +40,9 @@ export function TimeControls({
   );
   const matches = fields.filter((field) => field.includes(search));
   const choices = matches.slice(0, 100);
+  if (matches.includes(search) && !choices.includes(search)) {
+    choices[choices.length - 1] = search;
+  }
   const buckets = time?.buckets ?? [];
   const currentPage = Math.min(
     page,
